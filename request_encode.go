@@ -27,6 +27,9 @@ func encodeOpenAIConversation(target Protocol, c conversation) (map[string]any, 
 			out["stream_options"] = map[string]any{"include_usage": true}
 		}
 		set(out, "max_completion_tokens", c.maxTokens)
+		set(out, "frequency_penalty", c.frequencyPenalty)
+		set(out, "presence_penalty", c.presencePenalty)
+		set(out, "seed", c.seed)
 		if len(c.stops) > 0 {
 			out["stop"] = c.stops
 		}
@@ -210,6 +213,9 @@ func encodeNativeConversation(target Protocol, c conversation, options RequestOp
 		set(generation, "temperature", c.temperature)
 		set(generation, "topP", c.topP)
 		set(generation, "topK", c.topK)
+		set(generation, "frequencyPenalty", c.frequencyPenalty)
+		set(generation, "presencePenalty", c.presencePenalty)
+		set(generation, "seed", c.seed)
 		if len(c.stops) > 0 {
 			generation["stopSequences"] = c.stops
 		}

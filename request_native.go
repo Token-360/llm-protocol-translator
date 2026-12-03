@@ -197,10 +197,11 @@ func decodeGeminiConversation(body map[string]any) (conversation, error) {
 		if cfg == nil {
 			return c, errors.New("generationConfig must be an object")
 		}
-		if err := checkFields(cfg, "maxOutputTokens", "temperature", "topP", "topK", "stopSequences", "candidateCount"); err != nil {
+		if err := checkFields(cfg, "maxOutputTokens", "temperature", "topP", "topK", "stopSequences", "candidateCount", "frequencyPenalty", "presencePenalty", "seed"); err != nil {
 			return c, err
 		}
 		c.maxTokens, c.temperature, c.topP, c.topK = cfg["maxOutputTokens"], cfg["temperature"], cfg["topP"], cfg["topK"]
+		c.frequencyPenalty, c.presencePenalty, c.seed = cfg["frequencyPenalty"], cfg["presencePenalty"], cfg["seed"]
 		if cfg["candidateCount"] != nil {
 			if n, ok := number(cfg["candidateCount"]); !ok || n != 1 {
 				return c, errors.New("only one candidate is supported")

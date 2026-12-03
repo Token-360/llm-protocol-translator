@@ -23,9 +23,11 @@ func decodeOpenAIConversation(source Protocol, body map[string]any) (conversatio
 	c.model, c.stream = str(body["model"]), body["stream"]
 	c.temperature, c.topP = body["temperature"], body["top_p"]
 	if source == ChatCompletions {
-		if err := checkFields(body, "model", "messages", "stream", "stream_options", "max_tokens", "max_completion_tokens", "temperature", "top_p", "stop", "tools", "tool_choice", "n"); err != nil {
+		if err := checkFields(body, "model", "messages", "stream", "stream_options", "max_tokens", "max_completion_tokens", "temperature", "top_p", "stop", "tools", "tool_choice", "n", "frequency_penalty", "presence_penalty", "top_k", "seed"); err != nil {
 			return c, err
 		}
+		c.frequencyPenalty, c.presencePenalty = body["frequency_penalty"], body["presence_penalty"]
+		c.topK, c.seed = body["top_k"], body["seed"]
 		if n := body["n"]; n != nil {
 			if value, ok := number(n); !ok || value != 1 {
 				return c, errors.New("only one completion is supported")

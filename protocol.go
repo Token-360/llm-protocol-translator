@@ -49,12 +49,18 @@ func TranslateRequestWithOptions(client, upstream Protocol, raw json.RawMessage,
 	if err != nil {
 		return nil, err
 	}
+	if options.DropUnsupportedParameters {
+		request = pruneOptionalRequestParameters(client, request)
+	}
 	c, err := decodeConversation(client, request)
 	if err != nil {
 		return nil, err
 	}
 	if err := validateRequest(c); err != nil {
 		return nil, err
+	}
+	if options.DropUnsupportedParameters {
+		c.omitUnsupportedTargetParameters(upstream)
 	}
 	if options.Stream != nil {
 		c.stream = *options.Stream

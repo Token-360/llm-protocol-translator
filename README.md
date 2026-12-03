@@ -1,61 +1,83 @@
 # LLM Protocol Translator
 
-A standard-library Go package for translating LLM API requests, JSON responses and server-sent events. The caller owns endpoint selection, credentials, HTTP transport and SSE framing. Go 1.24 or later is required.
+**Connect a client written for one LLM API to an upstream that speaks another.**
 
-## Protocols
+[![Go Reference](https://pkg.go.dev/badge/github.com/Token-360/llm-protocol-translator.svg)](https://pkg.go.dev/github.com/Token-360/llm-protocol-translator)
+[![Go 1.24+](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go)](go.mod)
+[![License Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-The development branch implements all 12 directed conversions between:
+Translate requests, JSON responses, and live SSE events across **OpenAI Chat Completions**, **Anthropic Messages**, **OpenAI Responses**, and **Gemini GenerateContent**. All 12 directed pairs share one Go API. Your application owns model selection, credentials, and HTTP transport. The library uses only the Go standard library.
 
-- OpenAI Chat Completions
-- Anthropic Messages
-- OpenAI Responses
-- Google Gemini GenerateContent
+- **Stream as it arrives.** Forward text deltas immediately, or assemble upstream SSE into one downstream JSON response.
+- **Keep tool conversations intact.** Preserve tool call IDs, JSON argument precision, and Gemini function-call signatures across turns.
+- **Choose how strict to be.** Reject unsupported controls by default, or opt into dropping known optional controls on a cross-protocol route.
 
-The compatibility matrix checks each direction using request history, JSON responses and live text deltas, tool calls, and usage. Use the native protocol directly when the upstream already speaks the client's protocol.
-
-## Use
+## Quickstart
 
 ```sh
 go get github.com/Token-360/llm-protocol-translator@main
 ```
 
-```go
-import bridge "github.com/Token-360/llm-protocol-translator"
-```
-
-- Use `TranslateRequest` or `TranslateRequestWithOptions` for the upstream JSON body. Supply `RequestOptions.Model` when the target model differs or the client selected its model in the URL. Use the stream override when downstream and upstream stream modes differ. Gemini streaming is selected by the upstream endpoint, which the caller must configure.
-- Use `TranslateResponseWithOptions` for complete upstream JSON. Supply the public model name and response ID when your application uses its own identifiers.
-- For upstream SSE, create a `NewStreamTranslator` for each response. Pass the JSON data payload of each event to `Push` and forward the returned event name and data. Call `Finish` after a clean EOF. For a downstream JSON client, call `ResponseJSON` after `Finish` instead of forwarding the events.
-
-This example translates Chat Completions to Messages and forces upstream streaming. The output limit is used only if the source did not provide one.
+A Chat request can become a Messages request while retaining its explicit output budget.
 
 ```go
-stream := true
-body, err := bridge.TranslateRequestWithOptions(
-	bridge.ChatCompletions,
-	bridge.Messages,
-	clientJSON,
-	bridge.RequestOptions{DefaultMaxOutputTokens: 1024, Stream: &stream},
+package main
+
+import (
+	"fmt"
+
+	bridge "github.com/Token-360/llm-protocol-translator"
 )
+
+func main() {
+	request := []byte(`{
+		"model": "client-model",
+		"messages": [{"role": "user", "content": "Summarize this in one sentence."}],
+		"max_completion_tokens": 64,
+		"seed": 7
+	}`)
+	body, err := bridge.TranslateRequestWithOptions(
+		bridge.ChatCompletions,
+		bridge.Messages,
+		request,
+		bridge.RequestOptions{
+			Model:                     "upstream-model",
+			DropUnsupportedParameters: true,
+		},
+	)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(string(body))
+}
 ```
+
+`max_completion_tokens` becomes `max_tokens`, and the unsupported `seed` is omitted. When the target is Gemini, the caller selects the model and streaming operation in the upstream URL.
+
+## Parameter policy
+
+Use strict mode to surface incompatibilities. Set `DropUnsupportedParameters: true` to enable **fail-open mode** for known optional controls. For example, the bridge can omit `top_k` when translating Messages to Responses, or translate Chat's `frequency_penalty` to Gemini's `frequencyPenalty`. The maximum output budget and tool schema constraints remain intact. Malformed requests, invalid values for supported fields, and unavailable conversation state still return errors. For same-protocol requests, forward the native request so the upstream can apply its own validation.
+
+## Responses and streaming
+
+- **JSON** uses `TranslateResponseWithOptions`. Supply the public model name and response ID when they differ from upstream identifiers.
+- **SSE** uses `NewStreamTranslator` per upstream attempt. Pass each decoded SSE data payload to `Push`, forward its returned events, and call `Finish` after a clean EOF.
+- **Upstream SSE, downstream JSON** uses the same translator. Call `ResponseJSON` after `Finish` to get a complete response.
 
 ## Compatibility
 
-The shared request scope includes ordered instructions, text, inline image input, custom function definitions, tool choice, and explicit tool-call and tool-result history. Remote image URLs require an upstream protocol that supports them. The shared response scope includes one candidate, text and function calls, terminal status, and token usage reported by the upstream. Tool arguments retain JSON number precision. When the target needs complete arguments the translator buffers those arguments while continuing to stream preceding text.
+The shared request surface includes ordered instructions, text, inline images, custom function tools, and explicit tool-call and tool-result history. The shared response surface covers one candidate, text and function calls, terminal status, and upstream token usage.
 
-Gemini function-call thought signatures travel in opaque tool identifiers on translated protocols. Preserve the assistant history and echo those identifiers when sending tool results. The JSON Messages codec can also carry Gemini signatures attached to text. Signed text and provider-native reasoning have more restricted streaming and target support than function-call signatures.
+When clients replay Gemini tool calls, keep the emitted tool identifiers and assistant history intact. Stateful Responses continuation, hosted tools, unsupported media or reasoning formats, and instructions that the target cannot represent can still produce compatibility errors.
 
-A target can reject features it cannot represent, including stateful Responses continuation, hosted tools, some kinds of provider reasoning, multiple choices, and interleaved instructions when the target offers only one system field. Protocol support alone does not imply that every model supports every field.
-
-## Verify
+## Tests
 
 ```sh
 go test -race ./...
 go vet ./...
 ```
 
-The optional SDK integration matrix uses synthetic responses on loopback and
-requires no provider API keys.
+The optional SDK matrix runs **24 JSON and SSE cases** against a local fixture using the official OpenAI, Anthropic, and Google SDKs. It uses synthetic responses and requires no provider API keys.
 
 ```sh
 python3 -m pip install -r tests/sdk-requirements.txt

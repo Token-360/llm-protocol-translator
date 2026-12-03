@@ -19,14 +19,15 @@ type turn struct {
 }
 
 type conversation struct {
-	model                              string
-	stream                             any
-	maxTokens, temperature, topP, topK any
-	stops                              []any
-	turns                              []turn
-	tools                              []tool
-	choice                             string
-	toolName                           string
+	model                                   string
+	stream                                  any
+	maxTokens, temperature, topP, topK      any
+	frequencyPenalty, presencePenalty, seed any
+	stops                                   []any
+	turns                                   []turn
+	tools                                   []tool
+	choice                                  string
+	toolName                                string
 }
 
 type tool struct {
@@ -37,6 +38,10 @@ type tool struct {
 // RequestOptions supplies target fields that do not exist in all source
 // protocols. Messages requires a positive maximum output-token count.
 type RequestOptions struct {
+	// DropUnsupportedParameters enables fail-open for known optional controls
+	// on cross-protocol requests. Invalid supported values still fail validation.
+	DropUnsupportedParameters bool
+
 	DefaultMaxOutputTokens int
 	// Model supplies the upstream model when it differs from the source or the source selects it in the URL.
 	Model string
@@ -120,6 +125,22 @@ func validateRequest(c conversation) error {
 			return fmt.Errorf("invalid %s", param.name)
 		}
 	}
+	for _, penalty := range []struct {
+		name  string
+		value any
+	}{{"frequency_penalty", c.frequencyPenalty}, {"presence_penalty", c.presencePenalty}} {
+		if penalty.value == nil {
+			continue
+		}
+		if n, ok := number(penalty.value); !ok || n < -2 || n > 2 {
+			return fmt.Errorf("invalid %s", penalty.name)
+		}
+	}
+	if c.seed != nil {
+		if n, ok := number(c.seed); !ok || n < -1<<53 || n > 1<<53 || n != float64(int64(n)) {
+			return errors.New("invalid seed")
+		}
+	}
 	if c.stream != nil {
 		if _, ok := c.stream.(bool); !ok {
 			return errors.New("stream must be a boolean")
@@ -147,6 +168,16 @@ func validateRequest(c conversation) error {
 }
 
 func validateTargetControls(c conversation, target Protocol) error {
+	if (c.frequencyPenalty != nil || c.presencePenalty != nil) && !supportsPenalties(target) {
+		return errors.New("target protocol lacks frequency and presence penalties")
+	}
+	if c.seed != nil && !supportsPenalties(target) {
+		return errors.New("target protocol lacks seed")
+	}
+	if n, ok := number(c.seed); ok && target == GenerateContent && (n < -1<<31 || n > 1<<31-1) {
+		return errors.New("seed is outside Gemini's integer range")
+	}
+
 	if c.topK != nil && target != Messages && target != GenerateContent {
 		return errors.New("target protocol lacks top_k")
 	}
