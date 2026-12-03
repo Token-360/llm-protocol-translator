@@ -1,4 +1,4 @@
-# LLM Protocol Go
+# LLM Protocol Translator
 
 A standard-library Go package for translating LLM API requests, JSON responses and server-sent events. The caller owns endpoint selection, credentials, HTTP transport and SSE framing. Go 1.24 or later is required.
 
@@ -15,8 +15,12 @@ The compatibility matrix checks each direction using request history, JSON respo
 
 ## Use
 
+```sh
+go get github.com/Token-360/llm-protocol-translator@main
+```
+
 ```go
-import bridge "github.com/Token-360/llm-protocol-go"
+import bridge "github.com/Token-360/llm-protocol-translator"
 ```
 
 - Use `TranslateRequest` or `TranslateRequestWithOptions` for the upstream JSON body. Supply `RequestOptions.Model` when the target model differs or the client selected its model in the URL. Use the stream override when downstream and upstream stream modes differ. Gemini streaming is selected by the upstream endpoint, which the caller must configure.

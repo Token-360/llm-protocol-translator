@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	bridge "github.com/Token-360/llm-protocol-go"
+	bridge "github.com/Token-360/llm-protocol-translator"
 )
 
 func ExampleTranslateRequest() {
