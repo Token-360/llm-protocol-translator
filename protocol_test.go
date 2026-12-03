@@ -72,7 +72,7 @@ func TestTranslateRequestRejectsUnsupportedAndMalformedRequests(t *testing.T) {
 			t.Fatalf("accepted unsupported request: %s", raw)
 		}
 	}
-	if bridge.Supports("responses", bridge.GenerateContent) {
+	if bridge.Supports("unknown", bridge.GenerateContent) {
 		t.Fatal("unsupported bridge advertised")
 	}
 }

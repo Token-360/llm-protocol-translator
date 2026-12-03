@@ -8,25 +8,40 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 )
 
 // Protocol identifies an API wire format.
 type Protocol string
 
 const (
+	ChatCompletions Protocol = "chat_completions"
 	Messages        Protocol = "messages"
+	Responses       Protocol = "responses"
 	GenerateContent Protocol = "generate_content"
 )
 
-// Supports reports whether the package implements request and response
-// translation for the given client and upstream protocols.
+// Supports reports whether the package implements a cross-protocol bridge.
 func Supports(client, upstream Protocol) bool {
-	return client == Messages && upstream == GenerateContent
+	return client != upstream && knownProtocol(client) && knownProtocol(upstream)
+}
+
+func knownProtocol(p Protocol) bool {
+	switch p {
+	case ChatCompletions, Messages, Responses, GenerateContent:
+		return true
+	}
+	return false
 }
 
 // TranslateRequest converts a client request into an upstream JSON object.
-// Upstream model and streaming selection belong to the upstream URL.
 func TranslateRequest(client, upstream Protocol, raw json.RawMessage) (json.RawMessage, error) {
+	return TranslateRequestWithOptions(client, upstream, raw, RequestOptions{})
+}
+
+// TranslateRequestWithOptions lets a caller supply transport choices or a
+// Messages token limit when those values are absent from the client protocol.
+func TranslateRequestWithOptions(client, upstream Protocol, raw json.RawMessage, options RequestOptions) (json.RawMessage, error) {
 	if !Supports(client, upstream) {
 		return nil, unsupported(client, upstream)
 	}
@@ -34,15 +49,31 @@ func TranslateRequest(client, upstream Protocol, raw json.RawMessage) (json.RawM
 	if err != nil {
 		return nil, err
 	}
-	body, err := MessagesToGenerateContent(request)
+	c, err := decodeConversation(client, request)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateRequest(c); err != nil {
+		return nil, err
+	}
+	if options.Stream != nil {
+		c.stream = *options.Stream
+	}
+	if options.Model != "" {
+		c.model = options.Model
+	}
+	if upstream != GenerateContent && c.model == "" {
+		return nil, errors.New("an upstream model is required by the target protocol")
+	}
+	body, err := encodeConversation(upstream, c, options)
 	if err != nil {
 		return nil, err
 	}
 	return json.Marshal(body)
 }
 
-// Event is an outgoing protocol event. A server can use Type as the SSE event
-// name and Data as its JSON data without re-encoding either.
+// Event contains one SSE event name and its payload. A blank Type denotes
+// unnamed SSE data. OpenAI Chat uses a literal [DONE] terminal payload.
 type Event struct {
 	Type string
 	Data json.RawMessage
@@ -51,12 +82,13 @@ type Event struct {
 // StreamTranslator converts one upstream response into client events. Each
 // caller creates a fresh translator per upstream attempt.
 type StreamTranslator struct {
-	messages *GeminiMessagesStream
-	finished bool
+	conversion *streamConversion
+	finished   bool
+	ready      bool
 }
 
-// NewStreamTranslator returns a translator with the public model name and a
-// caller-supplied ID unique to this response.
+// NewStreamTranslator configures the public model name and an ID unique to
+// this response.
 func NewStreamTranslator(client, upstream Protocol, model, responseID string) (*StreamTranslator, error) {
 	if !Supports(client, upstream) {
 		return nil, unsupported(client, upstream)
@@ -64,40 +96,74 @@ func NewStreamTranslator(client, upstream Protocol, model, responseID string) (*
 	if model == "" || responseID == "" {
 		return nil, errors.New("model and response ID are required")
 	}
-	return &StreamTranslator{messages: NewGeminiMessagesStream(model, responseID)}, nil
+	return &StreamTranslator{conversion: &streamConversion{
+		source: upstream, target: client,
+		r:    response{model: model, id: responseID, created: time.Now().Unix()},
+		keys: map[string]*streamBlock{}, usage: map[string]any{},
+	}}, nil
 }
 
-// Push converts one decoded SSE data payload. Comments and SSE framing are
-// processed by the caller.
+// Push converts one upstream SSE data payload. The caller removes framing
+// and comments before calling Push.
 func (s *StreamTranslator) Push(data json.RawMessage) ([]Event, error) {
-	if s == nil || s.messages == nil || s.finished {
+	if s == nil || s.conversion == nil || s.finished {
 		return nil, errors.New("translation stream is closed")
+	}
+	events, err := s.push(data)
+	if err != nil {
+		s.finished = true
+	}
+	return events, err
+}
+
+func (s *StreamTranslator) push(data json.RawMessage) ([]Event, error) {
+	c := s.conversion
+	if len(data) > streamByteLimit-c.bytes {
+		return nil, errors.New("protocol stream exceeds the 32 MiB translation limit")
+	}
+	c.bytes += len(data)
+	if bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
+		if c.source != ChatCompletions || !c.terminal {
+			return nil, errors.New("unexpected stream completion sentinel")
+		}
+		return nil, nil
 	}
 	chunk, err := decodeObject(data)
 	if err != nil {
-		s.finished = true
 		return nil, err
 	}
-	events, err := s.messages.Push(chunk)
-	if err != nil {
-		s.finished = true
+	if err := c.read(chunk); err != nil {
 		return nil, err
 	}
-	return encodeEvents(events)
+	return c.emit(false)
 }
 
-// Finish validates that the upstream sent a terminal candidate and returns
-// the public terminal events. Call it once after a clean upstream EOF.
+// Finish validates the upstream terminal event and returns the downstream
+// terminal events. Call it once, after a clean upstream EOF.
 func (s *StreamTranslator) Finish() ([]Event, error) {
-	if s == nil || s.messages == nil || s.finished {
+	if s == nil || s.conversion == nil || s.finished {
 		return nil, errors.New("translation stream is closed")
 	}
 	s.finished = true
-	events, err := s.messages.Finish()
+	if !s.conversion.terminal || s.conversion.r.stop == "" {
+		return nil, errors.New("upstream stream ended without a supported terminal event")
+	}
+	events, err := s.conversion.emit(true)
+	s.ready = err == nil
+	return events, err
+}
+
+// ResponseJSON assembles the client protocol's complete non-stream response
+// from the same upstream stream. Call it after a successful Finish.
+func (s *StreamTranslator) ResponseJSON() (json.RawMessage, error) {
+	if s == nil || !s.ready {
+		return nil, errors.New("response stream has not completed successfully")
+	}
+	out, err := encodeResponse(s.conversion.target, s.conversion.r)
 	if err != nil {
 		return nil, err
 	}
-	return encodeEvents(events)
+	return json.Marshal(out)
 }
 
 func decodeObject(raw json.RawMessage) (map[string]any, error) {
@@ -114,18 +180,6 @@ func decodeObject(raw json.RawMessage) (map[string]any, error) {
 		return nil, errors.New("protocol payload must contain exactly one JSON object")
 	}
 	return body, nil
-}
-
-func encodeEvents(events []map[string]any) ([]Event, error) {
-	out := make([]Event, 0, len(events))
-	for _, event := range events {
-		raw, err := json.Marshal(event)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, Event{Type: str(event["type"]), Data: raw})
-	}
-	return out, nil
 }
 
 func unsupported(client, upstream Protocol) error {
