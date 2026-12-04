@@ -407,7 +407,7 @@ func geminiBlock(p map[string]any) (block, error) {
 		if p["thought"] == true {
 			kind = "thought"
 		}
-		return block{kind: kind, text: str(p["text"]), signature: sig}, nil
+		return block{kind: kind, text: str(p["text"]), signature: sig, signatureOnly: p["text"] == nil}, nil
 	default:
 		return block{}, errors.New("unsupported Gemini part")
 	}

@@ -49,6 +49,11 @@ func TranslateRequestWithOptions(client, upstream Protocol, raw json.RawMessage,
 	if err != nil {
 		return nil, err
 	}
+	if client == Responses && upstream == GenerateContent {
+		if err := consumeResponsesReplayInclude(request); err != nil {
+			return nil, err
+		}
+	}
 	if options.DropUnsupportedParameters {
 		request = pruneOptionalRequestParameters(client, request)
 	}

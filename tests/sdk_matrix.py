@@ -50,7 +50,18 @@ def run(client, upstream, stream):
         else:
             out = sdk.responses.create(input="Weather?", **params)
             text = out.output_text
-        city = next(json.loads(item.arguments)["city"] for item in out.output if item.type == "function_call")
+        call = next(item for item in out.output if item.type == "function_call")
+        city = json.loads(call.arguments)["city"]
+        if upstream == "generate_content":
+            assert out.status == "completed"
+            assert any(item.encrypted_content for item in out.output if item.type == "reasoning")
+            history = [{"role": "user", "content": "Weather?"}]
+            history.extend(item.model_dump(mode="json", exclude_none=True) for item in out.output)
+            history.append({"type": "function_call_output", "call_id": call.call_id, "output": "Sunny"})
+            replay = sdk.responses.create(
+                model=MODEL, input=history, store=False, include=["reasoning.encrypted_content"]
+            )
+            assert replay.status == "completed"
     else:
         sdk = genai.Client(api_key=KEY, http_options=types.HttpOptions(base_url=BASE, api_version="v1beta", headers=headers))
         if stream:

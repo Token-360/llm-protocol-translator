@@ -76,6 +76,14 @@ func decodeOpenAIConversation(source Protocol, body map[string]any) (conversatio
 		return c, err
 	}
 	for _, item := range items {
+		if item := object(item); source == Responses && item["type"] == "reasoning" {
+			var err error
+			c.turns, err = appendResponsesReplay(c.turns, item)
+			if err != nil {
+				return c, err
+			}
+			continue
+		}
 		t, err := decodeOpenAITurn(source, object(item))
 		if err != nil {
 			return c, err

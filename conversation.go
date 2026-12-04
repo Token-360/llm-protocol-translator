@@ -10,7 +10,7 @@ import (
 type block struct {
 	kind, text, id, name, signature, mediaType, data, url string
 	args, result                                          map[string]any
-	failed, geminiID                                      bool
+	failed, geminiID, signatureOnly                       bool
 }
 
 type turn struct {
