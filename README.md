@@ -100,7 +100,11 @@ Use strict mode to surface incompatibilities. Set `DropUnsupportedParameters: tr
 
 The shared request surface includes ordered instructions, text, inline images, custom function tools, and explicit tool-call and tool-result history. The shared response surface covers one candidate, text and function calls, terminal status, and upstream token usage.
 
-When clients replay Gemini tool calls, keep the emitted tool identifiers and assistant history intact. Stateful Responses continuation, hosted tools, unsupported media or reasoning formats, and instructions that the target cannot represent can still produce compatibility errors.
+When clients replay Gemini tool calls, keep the emitted tool identifiers and assistant history intact.
+
+For a **Responses client with a Gemini upstream**, Gemini signatures attached to text or thoughts are carried in Responses `reasoning.encrypted_content`. The value is opaque and specific to this bridge. Use the complete `output` in the next request's `input`, keeping the item order and the original tool call IDs. With SSE, use the finalized items from `response.output_item.done` or `response.completed`. The bridge accepts `store: false` and `include: ["reasoning.encrypted_content"]` for this stateless flow. Route the continuation to the same issuing upstream.
+
+Stateful Responses continuation, hosted tools, unsupported media or reasoning formats, and instructions that the target cannot represent can still produce compatibility errors.
 
 ## Tests
 

@@ -334,14 +334,32 @@ func decodeGeminiConversation(body map[string]any) (conversation, error) {
 	}
 	if raw := body["toolConfig"]; raw != nil {
 		cfg := object(raw)
+		if cfg == nil {
+			return c, errors.New("toolConfig must be an object")
+		}
 		if err := checkFields(cfg, "functionCallingConfig"); err != nil {
 			return c, err
 		}
-		fc := object(cfg["functionCallingConfig"])
+		rawCalling := cfg["functionCallingConfig"]
+		fc := object(rawCalling)
+		if rawCalling != nil && fc == nil {
+			return c, errors.New("functionCallingConfig must be an object")
+		}
 		if err := checkFields(fc, "mode", "allowedFunctionNames"); err != nil {
 			return c, err
 		}
-		names := list(fc["allowedFunctionNames"])
+		var names []any
+		if rawNames := fc["allowedFunctionNames"]; rawNames != nil {
+			names, err = requireList(rawNames, "allowedFunctionNames")
+			if err != nil {
+				return c, err
+			}
+			for _, name := range names {
+				if strings.TrimSpace(str(name)) == "" {
+					return c, errors.New("allowedFunctionNames must contain non-empty strings")
+				}
+			}
+		}
 		switch str(fc["mode"]) {
 		case "AUTO", "":
 			c.choice = "auto"
@@ -407,7 +425,7 @@ func geminiBlock(p map[string]any) (block, error) {
 		if p["thought"] == true {
 			kind = "thought"
 		}
-		return block{kind: kind, text: str(p["text"]), signature: sig}, nil
+		return block{kind: kind, text: str(p["text"]), signature: sig, signatureOnly: p["text"] == nil}, nil
 	default:
 		return block{}, errors.New("unsupported Gemini part")
 	}

@@ -359,6 +359,9 @@ func encodeNativeBlock(target Protocol, b block, calls map[string]block) ([]any,
 	case "text", "thought":
 		if target == GenerateContent {
 			part := map[string]any{"text": b.text}
+			if b.signatureOnly {
+				delete(part, "text")
+			}
 			if b.kind == "thought" {
 				part["thought"] = true
 			}

@@ -10,7 +10,7 @@ import (
 type block struct {
 	kind, text, id, name, signature, mediaType, data, url string
 	args, result                                          map[string]any
-	failed, geminiID                                      bool
+	failed, geminiID, signatureOnly                       bool
 }
 
 type turn struct {
@@ -160,6 +160,9 @@ func validateRequest(c conversation) error {
 			return errors.New("tool definitions require unique names and object schemas")
 		}
 		tools[def.name] = true
+	}
+	if c.choice == "required" && len(tools) == 0 {
+		return errors.New("required tool choice requires at least one tool")
 	}
 	if c.choice == "named" && !tools[c.toolName] {
 		return errors.New("named tool choice must refer to a declared tool")
