@@ -141,6 +141,8 @@ func decodeResponse(source Protocol, obj map[string]any) (response, error) {
 						return r, errors.New("unsupported Responses output content")
 					}
 				}
+			case "reasoning":
+				r.blocks = append(r.blocks, responsesReasoningBlock(item))
 			case "function_call":
 				b, err := decodeOpenAIToolCall(item, true)
 				if err != nil {
@@ -440,15 +442,20 @@ func encodeResponse(target Protocol, r response) (map[string]any, error) {
 	}
 	switch target {
 	case ChatCompletions:
-		var text, refusal strings.Builder
-		var calls []any
+		var text, refusal, reasoning strings.Builder
+		var calls, replay []any
 		for _, b := range r.blocks {
 			switch b.kind {
-			case "text":
-				if b.signature != "" {
-					return nil, errors.New("Chat cannot encode a signed Gemini text part")
+			case "text", "thought":
+				offset := text.Len()
+				if b.kind == "text" {
+					text.WriteString(b.text)
+				} else {
+					reasoning.WriteString(b.text)
 				}
-				text.WriteString(b.text)
+				if item := chatReasoningItem(b, offset); item != nil {
+					replay = append(replay, item)
+				}
 			case "refusal":
 				refusal.WriteString(b.text)
 			case "tool":
@@ -461,6 +468,10 @@ func encodeResponse(target Protocol, r response) (map[string]any, error) {
 		if len(calls) > 0 {
 			message["tool_calls"] = calls
 		}
+		if len(replay) > 0 {
+			message["reasoning"] = replay
+		}
+		set(message, "reasoning_content", nonempty(reasoning.String()))
 		out := map[string]any{"id": r.id, "object": "chat.completion", "created": r.created, "model": r.model,
 			"choices": []any{map[string]any{"index": 0, "message": message, "finish_reason": targetStop(target, r.stop), "logprobs": nil}}}
 		if usage := encodeUsage(target, r.usage); usage != nil {

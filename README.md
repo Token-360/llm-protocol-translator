@@ -90,6 +90,8 @@ Use it inside an LLM gateway, evaluation harness, or multi-provider router when 
 
 Use strict mode to surface incompatibilities. Set `DropUnsupportedParameters: true` to enable **fail-open mode** for known optional controls. For example, the bridge can omit `top_k` when translating Messages to Responses, or translate Chat's `frequency_penalty` to Gemini's `frequencyPenalty`. The maximum output budget and tool schema constraints remain intact. Malformed requests, invalid values for supported fields, and unavailable conversation state still return errors. For same-protocol requests, forward the native request so the upstream can apply its own validation.
 
+Structured-output requests preserve the provided JSON Schema across Chat, Responses, Messages and Gemini's `responseJsonSchema` where the destination can express the requested format. Thinking controls preserve explicit effort or token budgets when the destination supports that form. A mismatched budget, schema or provider-native continuation returns an error rather than changing the requested behavior.
+
 ## Responses and streaming
 
 - **JSON** uses `TranslateResponseWithOptions`. Supply the public model name and response ID when they differ from upstream identifiers.

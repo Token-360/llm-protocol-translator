@@ -89,6 +89,7 @@ func (s *streamConversion) messagesEvent(out *outgoingEvents, kind string, value
 }
 
 func (s *streamConversion) chatChunk(out *outgoingEvents, delta map[string]any, finish any, usage map[string]any) {
+	s.chatContentBytes += len(str(delta["content"]))
 	packet := map[string]any{"id": s.r.id, "object": "chat.completion.chunk", "created": s.r.created, "model": s.r.model}
 	if usage != nil {
 		packet["choices"] = []any{}
@@ -254,6 +255,24 @@ func (s *streamConversion) emitWhole(out *outgoingEvents, b *streamBlock) error 
 		return nil
 	}
 	switch s.target {
+	case ChatCompletions:
+		value := b.value()
+		offset := s.chatContentBytes - b.sent
+		switch value.kind {
+		case "text":
+			if len(value.text) > b.sent {
+				s.chatChunk(out, map[string]any{"content": value.text[b.sent:]}, nil, nil)
+			}
+		case "thought":
+			if value.text != "" {
+				s.chatChunk(out, map[string]any{"reasoning_content": value.text}, nil, nil)
+			}
+		default:
+			return fmt.Errorf("Chat cannot encode %q output", value.kind)
+		}
+		if item := chatReasoningItem(value, offset); item != nil {
+			s.chatChunk(out, map[string]any{"reasoning": []any{item}}, nil, nil)
+		}
 	case Responses:
 		items, err := responsesOutputItems(s.r, s.wireIndex, b.value(), s.responsesItemStatus())
 		if err != nil {

@@ -23,7 +23,7 @@ func decodeOpenAIConversation(source Protocol, body map[string]any) (conversatio
 	c.model, c.stream = str(body["model"]), body["stream"]
 	c.temperature, c.topP = body["temperature"], body["top_p"]
 	if source == ChatCompletions {
-		if err := checkFields(body, "model", "messages", "stream", "stream_options", "max_tokens", "max_completion_tokens", "temperature", "top_p", "stop", "tools", "tool_choice", "n", "frequency_penalty", "presence_penalty", "top_k", "seed"); err != nil {
+		if err := checkFields(body, "model", "messages", "stream", "stream_options", "max_tokens", "max_completion_tokens", "temperature", "top_p", "stop", "tools", "tool_choice", "n", "frequency_penalty", "presence_penalty", "top_k", "seed", "response_format", "reasoning_effort", "reasoning"); err != nil {
 			return c, err
 		}
 		c.frequencyPenalty, c.presencePenalty = body["frequency_penalty"], body["presence_penalty"]
@@ -50,7 +50,7 @@ func decodeOpenAIConversation(source Protocol, body map[string]any) (conversatio
 			return c, errors.New("invalid stop sequence")
 		}
 	} else {
-		if err := checkFields(body, "model", "input", "instructions", "stream", "max_output_tokens", "temperature", "top_p", "tools", "tool_choice", "store"); err != nil {
+		if err := checkFields(body, "model", "input", "instructions", "stream", "max_output_tokens", "temperature", "top_p", "tools", "tool_choice", "store", "text", "reasoning"); err != nil {
 			return c, err
 		}
 		if value, exists := body["store"]; exists && value != false {
@@ -77,6 +77,10 @@ func decodeOpenAIConversation(source Protocol, body map[string]any) (conversatio
 	}
 	for _, item := range items {
 		if item := object(item); source == Responses && item["type"] == "reasoning" {
+			if _, _, ok := DecodeResponsesGeminiSignature(str(item["encrypted_content"])); !ok && item["encrypted_content"] == nil && item["summary"] != nil {
+				// A summary is a display artifact, not opaque continuation state.
+				continue
+			}
 			var err error
 			c.turns, err = appendResponsesReplay(c.turns, item)
 			if err != nil {
@@ -165,6 +169,16 @@ func decodeOpenAITurn(source Protocol, item map[string]any) (turn, error) {
 		}
 		t.blocks = append(t.blocks, parts...)
 	}
+	if source == ChatCompletions {
+		if err := restoreChatGeminiReasoning(&t, item["reasoning"]); err != nil {
+			return t, err
+		}
+		if summary := item["reasoning_content"]; summary != nil {
+			if _, ok := summary.(string); !ok {
+				return t, errors.New("Chat reasoning_content must be text")
+			}
+		}
+	}
 	if item["refusal"] != nil && str(item["refusal"]) != "" {
 		return t, errors.New("refusal history has no common request representation")
 	}
@@ -184,7 +198,7 @@ func decodeOpenAITurn(source Protocol, item map[string]any) (turn, error) {
 			t.blocks = append(t.blocks, b)
 		}
 	}
-	if item["name"] != nil || item["function_call"] != nil || item["audio"] != nil || item["reasoning_content"] != nil {
+	if item["name"] != nil || item["function_call"] != nil || item["audio"] != nil {
 		return t, errors.New("unsupported message extension")
 	}
 	if len(t.blocks) == 0 {
@@ -278,5 +292,27 @@ func decodeOpenAIToolCall(raw map[string]any, responses bool) (block, error) {
 		return block{}, errors.New("tool call requires an ID and name")
 	}
 	args, err := parseObjectJSON(fn["arguments"])
-	return block{kind: "tool", id: id, name: name, args: args}, err
+	if err != nil {
+		return block{}, err
+	}
+	b := block{kind: "tool", id: id, name: name, args: args}
+	if !responses {
+		google := object(object(raw["extra_content"])["google"])
+		signature := google["thought_signature"]
+		if signature == nil {
+			signature = google["thoughtSignature"]
+		}
+		if signature != nil {
+			var ok bool
+			b.signature, ok = signature.(string)
+			if !ok || b.signature == "" {
+				return block{}, errors.New("invalid Gemini tool signature in Chat history")
+			}
+			if replay, encoded := DecodeToolID(id); encoded && replay.Signature != b.signature {
+				return block{}, errors.New("conflicting Gemini tool signatures")
+			}
+			b.geminiID = true
+		}
+	}
+	return b, nil
 }

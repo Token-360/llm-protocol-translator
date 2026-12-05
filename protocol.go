@@ -61,6 +61,9 @@ func TranslateRequestWithOptions(client, upstream Protocol, raw json.RawMessage,
 	if err != nil {
 		return nil, err
 	}
+	if err := c.decodeGenerationControls(client, request); err != nil {
+		return nil, err
+	}
 	if err := validateRequest(c); err != nil {
 		return nil, err
 	}

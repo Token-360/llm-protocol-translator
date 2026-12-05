@@ -26,6 +26,18 @@ func DecodeResponsesGeminiSignature(value string) (kind, signature string, ok bo
 }
 
 func responsesOutputItems(r response, index int, b block, status string) ([]map[string]any, error) {
+	if b.reasoningProtocol == Responses {
+		return []map[string]any{b.reasoningItem}, nil
+	}
+	if b.reasoningProtocol != "" {
+		return nil, errors.New("Responses cannot represent native reasoning from another protocol")
+	}
+	if b.kind == "thought" && b.signature == "" {
+		return []map[string]any{{
+			"type": "reasoning", "id": fmt.Sprintf("rs_%s_%d", r.id, index), "status": status,
+			"summary": []any{map[string]any{"type": "summary_text", "text": b.text}},
+		}}, nil
+	}
 	if b.signature == "" || (b.kind != "text" && b.kind != "thought") {
 		item, err := responsesOutputItem(r, index, b, status)
 		if err != nil {

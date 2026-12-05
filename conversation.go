@@ -11,6 +11,8 @@ type block struct {
 	kind, text, id, name, signature, mediaType, data, url string
 	args, result                                          map[string]any
 	failed, geminiID, signatureOnly                       bool
+	reasoningProtocol                                     Protocol
+	reasoningItem                                         map[string]any
 }
 
 type turn struct {
@@ -28,6 +30,8 @@ type conversation struct {
 	tools                                   []tool
 	choice                                  string
 	toolName                                string
+	format                                  *responseFormat
+	thinking                                *thinkingControl
 }
 
 type tool struct {

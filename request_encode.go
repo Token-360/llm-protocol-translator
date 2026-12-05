@@ -11,9 +11,11 @@ func encodeConversation(target Protocol, c conversation, options RequestOptions)
 		return nil, err
 	}
 	if target == ChatCompletions || target == Responses {
-		return encodeOpenAIConversation(target, c)
+		body, err := encodeOpenAIConversation(target, c)
+		return body, c.encodeGenerationControls(target, body, err)
 	}
-	return encodeNativeConversation(target, c, options)
+	body, err := encodeNativeConversation(target, c, options)
+	return body, c.encodeGenerationControls(target, body, err)
 }
 
 func encodeOpenAIConversation(target Protocol, c conversation) (map[string]any, error) {
@@ -127,7 +129,12 @@ func encodeOpenAIConversation(target Protocol, c conversation) (map[string]any, 
 					items = append(items, map[string]any{"role": "tool", "tool_call_id": id, "content": result})
 				}
 			case "thought":
-				return nil, errors.New("target protocol cannot preserve a Gemini thought block")
+				if target == Responses && b.reasoningProtocol == Responses {
+					flush()
+					items = append(items, b.reasoningItem)
+					continue
+				}
+				return nil, errors.New("target protocol cannot preserve reasoning from a different protocol")
 			default:
 				return nil, fmt.Errorf("unsupported content %q", b.kind)
 			}
@@ -354,6 +361,12 @@ func encodeNativeBlock(target Protocol, b block, calls map[string]block) ([]any,
 		f := map[string]any{"name": call.name, "response": value}
 		set(f, "id", nonempty(call.id))
 		return []any{map[string]any{"functionResponse": f}}, nil
+	}
+	if b.reasoningProtocol != "" {
+		if target == b.reasoningProtocol && b.reasoningItem != nil {
+			return []any{b.reasoningItem}, nil
+		}
+		return nil, errors.New("target protocol cannot preserve reasoning from a different protocol")
 	}
 	switch b.kind {
 	case "text", "thought":
