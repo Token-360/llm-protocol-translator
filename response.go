@@ -141,6 +141,8 @@ func decodeResponse(source Protocol, obj map[string]any) (response, error) {
 						return r, errors.New("unsupported Responses output content")
 					}
 				}
+			case "reasoning":
+				r.blocks = append(r.blocks, responsesReasoningBlock(item))
 			case "function_call":
 				b, err := decodeOpenAIToolCall(item, true)
 				if err != nil {
@@ -440,15 +442,20 @@ func encodeResponse(target Protocol, r response) (map[string]any, error) {
 	}
 	switch target {
 	case ChatCompletions:
-		var text, refusal strings.Builder
-		var calls []any
+		var text, refusal, reasoning strings.Builder
+		var calls, replay []any
 		for _, b := range r.blocks {
 			switch b.kind {
-			case "text":
-				if b.signature != "" {
-					return nil, errors.New("Chat cannot encode a signed Gemini text part")
+			case "text", "thought":
+				offset := text.Len()
+				if b.kind == "text" {
+					text.WriteString(b.text)
+				} else {
+					reasoning.WriteString(b.text)
 				}
-				text.WriteString(b.text)
+				if item := chatReasoningItem(b, offset); item != nil {
+					replay = append(replay, item)
+				}
 			case "refusal":
 				refusal.WriteString(b.text)
 			case "tool":
@@ -461,6 +468,10 @@ func encodeResponse(target Protocol, r response) (map[string]any, error) {
 		if len(calls) > 0 {
 			message["tool_calls"] = calls
 		}
+		if len(replay) > 0 {
+			message["reasoning"] = replay
+		}
+		set(message, "reasoning_content", nonempty(reasoning.String()))
 		out := map[string]any{"id": r.id, "object": "chat.completion", "created": r.created, "model": r.model,
 			"choices": []any{map[string]any{"index": 0, "message": message, "finish_reason": targetStop(target, r.stop), "logprobs": nil}}}
 		if usage := encodeUsage(target, r.usage); usage != nil {
@@ -491,14 +502,17 @@ func encodeResponse(target Protocol, r response) (map[string]any, error) {
 		out := responsesEnvelope(r)
 		output := []any{}
 		for i, b := range r.blocks {
-			item, err := responsesOutputItem(r, i, b, "completed")
+			status := "completed"
+			if out["status"] == "incomplete" && i == len(r.blocks)-1 {
+				status = "incomplete"
+			}
+			items, err := responsesOutputItems(r, len(output), b, status)
 			if err != nil {
 				return nil, err
 			}
-			if out["status"] == "incomplete" && i == len(r.blocks)-1 {
-				item["status"] = "incomplete"
+			for _, item := range items {
+				output = append(output, item)
 			}
-			output = append(output, item)
 		}
 		out["output"] = output
 		return out, nil
@@ -552,9 +566,6 @@ func responsesEnvelope(r response) map[string]any {
 func responsesOutputItem(r response, i int, b block, status string) (map[string]any, error) {
 	switch b.kind {
 	case "text", "refusal":
-		if b.signature != "" {
-			return nil, errors.New("Responses cannot encode a signed Gemini text part")
-		}
 		content := map[string]any{"type": "output_text", "text": b.text, "annotations": []any{}, "logprobs": []any{}}
 		if b.kind == "refusal" {
 			content = map[string]any{"type": "refusal", "refusal": b.text}

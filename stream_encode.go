@@ -59,7 +59,7 @@ func (s *streamConversion) emit(final bool) ([]Event, error) {
 		if (!b.closed && !final) || waitForStatus {
 			break
 		}
-		s.emitTextEnd(out, b, text)
+		s.emitTextEnd(out, b, text, s.responsesItemStatus())
 		s.cursor++
 	}
 	if final {
@@ -89,6 +89,7 @@ func (s *streamConversion) messagesEvent(out *outgoingEvents, kind string, value
 }
 
 func (s *streamConversion) chatChunk(out *outgoingEvents, delta map[string]any, finish any, usage map[string]any) {
+	s.chatContentBytes += len(str(delta["content"]))
 	packet := map[string]any{"id": s.r.id, "object": "chat.completion.chunk", "created": s.r.created, "model": s.r.model}
 	if usage != nil {
 		packet["choices"] = []any{}
@@ -177,7 +178,7 @@ func (s *streamConversion) emitTextDelta(out *outgoingEvents, b *streamBlock, te
 		s.step(out, kind, value)
 	}
 }
-func (s *streamConversion) emitTextEnd(out *outgoingEvents, b *streamBlock, text string) {
+func (s *streamConversion) emitTextEnd(out *outgoingEvents, b *streamBlock, text, status string) {
 	i := b.wireIndex
 	switch s.target {
 	case Messages:
@@ -194,7 +195,7 @@ func (s *streamConversion) emitTextEnd(out *outgoingEvents, b *streamBlock, text
 		s.step(out, kind, field)
 		part := s.textPart(b, text)
 		s.step(out, "response.content_part.done", map[string]any{"output_index": i, "content_index": 0, "item_id": s.textItemID(i), "part": part})
-		item := map[string]any{"type": "message", "id": s.textItemID(i), "status": s.responsesItemStatus(), "role": "assistant", "content": []any{part}}
+		item := map[string]any{"type": "message", "id": s.textItemID(i), "status": status, "role": "assistant", "content": []any{part}}
 		s.step(out, "response.output_item.done", map[string]any{"output_index": i, "item": item})
 	}
 }
@@ -254,6 +255,41 @@ func (s *streamConversion) emitWhole(out *outgoingEvents, b *streamBlock) error 
 		return nil
 	}
 	switch s.target {
+	case ChatCompletions:
+		value := b.value()
+		offset := s.chatContentBytes - b.sent
+		switch value.kind {
+		case "text":
+			if len(value.text) > b.sent {
+				s.chatChunk(out, map[string]any{"content": value.text[b.sent:]}, nil, nil)
+			}
+		case "thought":
+			if value.text != "" {
+				s.chatChunk(out, map[string]any{"reasoning_content": value.text}, nil, nil)
+			}
+		default:
+			return fmt.Errorf("Chat cannot encode %q output", value.kind)
+		}
+		if item := chatReasoningItem(value, offset); item != nil {
+			s.chatChunk(out, map[string]any{"reasoning": []any{item}}, nil, nil)
+		}
+	case Responses:
+		items, err := responsesOutputItems(s.r, s.wireIndex, b.value(), s.responsesItemStatus())
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			if item["type"] == "message" {
+				b.wireIndex = s.wireIndex
+				text := b.value().text
+				s.emitTextStart(out, b)
+				s.emitTextDelta(out, b, text)
+				s.emitTextEnd(out, b, text, str(item["status"]))
+			} else {
+				s.emitResponsesReasoning(out, item)
+			}
+			s.wireIndex++
+		}
 	case GenerateContent:
 		parts, err := encodeNativeBlock(s.target, b.value(), map[string]block{})
 		if err != nil {
@@ -288,6 +324,28 @@ func (s *streamConversion) emitWhole(out *outgoingEvents, b *streamBlock) error 
 		return fmt.Errorf("%s cannot represent Gemini signed or media output", s.target)
 	}
 	return nil
+}
+
+func (s *streamConversion) emitResponsesReasoning(out *outgoingEvents, item map[string]any) {
+	start := map[string]any{"type": "reasoning", "id": item["id"], "summary": []any{}, "status": "in_progress"}
+	s.step(out, "response.output_item.added", map[string]any{"output_index": s.wireIndex, "item": start})
+	for i, value := range list(item["summary"]) {
+		part := object(value)
+		text := part["text"]
+		s.step(out, "response.reasoning_summary_part.added", map[string]any{
+			"output_index": s.wireIndex, "item_id": item["id"], "summary_index": i, "part": map[string]any{"type": "summary_text", "text": ""},
+		})
+		s.step(out, "response.reasoning_summary_text.delta", map[string]any{
+			"output_index": s.wireIndex, "item_id": item["id"], "summary_index": i, "delta": text,
+		})
+		s.step(out, "response.reasoning_summary_text.done", map[string]any{
+			"output_index": s.wireIndex, "item_id": item["id"], "summary_index": i, "text": text,
+		})
+		s.step(out, "response.reasoning_summary_part.done", map[string]any{
+			"output_index": s.wireIndex, "item_id": item["id"], "summary_index": i, "part": part,
+		})
+	}
+	s.step(out, "response.output_item.done", map[string]any{"output_index": s.wireIndex, "item": item})
 }
 
 func (s *streamConversion) emitEnd(out *outgoingEvents) error {

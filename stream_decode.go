@@ -26,6 +26,7 @@ type streamConversion struct {
 	terminal                                      bool
 	latestGeminiText                              *streamBlock
 	sawEvent                                      bool
+	chatContentBytes                              int
 	started                                       bool
 	cursor, wireIndex, toolIndex, sequence, bytes int
 }
@@ -226,6 +227,10 @@ func (s *streamConversion) readMessages(chunk map[string]any) error {
 			case "tool_use":
 				b, _ := s.namedPart(key, "tool")
 				b.id, b.name, b.args = str(block["id"]), str(block["name"]), object(block["input"])
+			case "thinking", "redacted_thinking":
+				b, _ := s.namedPart(key, "thought")
+				b.reasoningProtocol, b.reasoningItem = Messages, block
+				b.appendText(str(block["thinking"]))
 			default:
 				return fmt.Errorf("unsupported Messages streaming block %q", str(block["type"]))
 			}
@@ -236,6 +241,14 @@ func (s *streamConversion) readMessages(chunk map[string]any) error {
 			return errors.New("Messages delta does not reference an open block")
 		}
 		if event == "content_block_stop" {
+			if b.kind == "thought" {
+				if b.reasoningItem["type"] == "thinking" {
+					b.reasoningItem["thinking"] = b.textBuf.String()
+				}
+				if _, err := messagesReasoningBlock(b.reasoningItem); err != nil {
+					return err
+				}
+			}
 			b.closed = true
 			return nil
 		}
@@ -245,6 +258,13 @@ func (s *streamConversion) readMessages(chunk map[string]any) error {
 			b.appendText(str(d["text"]))
 		case b.kind == "tool" && d["type"] == "input_json_delta":
 			b.argsBuf.WriteString(str(d["partial_json"]))
+		case b.kind == "thought" && b.reasoningItem["type"] == "thinking" && d["type"] == "thinking_delta":
+			b.appendText(str(d["thinking"]))
+		case b.kind == "thought" && b.reasoningItem["type"] == "thinking" && d["type"] == "signature_delta":
+			if str(b.reasoningItem["signature"]) != "" {
+				return errors.New("duplicate Messages thinking signature")
+			}
+			b.reasoningItem["signature"] = d["signature"]
 		default:
 			return errors.New("unsupported Messages stream delta")
 		}
@@ -314,6 +334,15 @@ func (s *streamConversion) readResponses(chunk map[string]any) error {
 					}
 				}
 			}
+		case "reasoning":
+			b, err := s.responsesPart(chunk, "thought", true)
+			if err != nil {
+				return err
+			}
+			if event == "response.output_item.done" {
+				b.block = responsesReasoningBlock(item)
+				b.closed = true
+			}
 		case "function_call":
 			b, err := s.responsesPart(chunk, "tool", true)
 			if err != nil {
@@ -330,6 +359,17 @@ func (s *streamConversion) readResponses(chunk map[string]any) error {
 			}
 		default:
 			return fmt.Errorf("unsupported Responses streaming item %q", str(item["type"]))
+		}
+	case "response.reasoning_summary_part.added", "response.reasoning_summary_part.done",
+		"response.reasoning_summary_text.delta", "response.reasoning_summary_text.done":
+		// The complete reasoning item is authoritative for its opaque content
+		// and ordered summary parts.
+		b, err := s.responsesPart(chunk, "thought", true)
+		if err != nil {
+			return err
+		}
+		if b.closed {
+			return errors.New("Responses reasoning event arrived after closure")
 		}
 	case "response.content_part.added":
 		return s.setResponsesContent(chunk, false)
@@ -454,6 +494,11 @@ func (s *streamConversion) reconcileResponses(r response) error {
 				}
 			}
 			b.id, b.name, b.args = full.id, full.name, full.args
+		} else if b.kind == "thought" {
+			if b.closed && objectJSON(b.reasoningItem) != objectJSON(full.reasoningItem) {
+				return errors.New("Responses terminal output changed reasoning history")
+			}
+			b.block = full
 		} else if err := setStreamText(b, full.text); err != nil {
 			return err
 		}
@@ -497,7 +542,7 @@ func (s *streamConversion) readGemini(chunk map[string]any) error {
 			s.latestGeminiText.closed = true
 			s.latestGeminiText = nil
 		}
-		if b.kind == "thought" && b.signature == "" {
+		if s.target == Messages && b.kind == "thought" && b.signature == "" {
 			return errors.New("Gemini returned an unsigned thought block")
 		}
 		if b.kind == "tool" {

@@ -64,9 +64,19 @@ func serveSDKFixture(w http.ResponseWriter, r *http.Request) {
 	}
 	stream := body["stream"] == true || strings.HasSuffix(r.URL.Path, ":streamGenerateContent")
 	upstreamStream := true
-	if _, err := TranslateRequestWithOptions(client, upstream, raw, RequestOptions{DefaultMaxOutputTokens: 64, Model: "upstream-fixture", Stream: &upstreamStream}); err != nil {
+	translated, err := TranslateRequestWithOptions(client, upstream, raw, RequestOptions{DefaultMaxOutputTokens: 64, Model: "upstream-fixture", Stream: &upstreamStream})
+	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
+	}
+	frames := streamFixtures[upstream]
+	if client == Responses && upstream == GenerateContent {
+		frames = append([]string(nil), frames...)
+		frames[1] = strings.Replace(frames[1], `"text":"ing."`, `"text":"ing.","thoughtSignature":"text-fixture=="`, 1)
+		if _, replay := body["input"].([]any); replay && !strings.Contains(string(translated), `"text":"ing.","thoughtSignature":"text-fixture=="`) {
+			http.Error(w, "signed text was not replayed", 400)
+			return
+		}
 	}
 	converter, err := NewStreamTranslator(client, upstream, "fixture-model", "fixture-id")
 	if err != nil {
@@ -88,7 +98,7 @@ func serveSDKFixture(w http.ResponseWriter, r *http.Request) {
 		}
 		w.(http.Flusher).Flush()
 	}
-	for _, data := range streamFixtures[upstream] {
+	for _, data := range frames {
 		out, err := converter.Push(json.RawMessage(data))
 		if err != nil {
 			http.Error(w, err.Error(), 502)

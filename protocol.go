@@ -49,6 +49,11 @@ func TranslateRequestWithOptions(client, upstream Protocol, raw json.RawMessage,
 	if err != nil {
 		return nil, err
 	}
+	if client == Responses && upstream == GenerateContent {
+		if err := consumeResponsesReplayInclude(request); err != nil {
+			return nil, err
+		}
+	}
 	if options.DropUnsupportedParameters {
 		request = pruneOptionalRequestParameters(client, request)
 	}
@@ -56,8 +61,15 @@ func TranslateRequestWithOptions(client, upstream Protocol, raw json.RawMessage,
 	if err != nil {
 		return nil, err
 	}
+	if err := c.decodeGenerationControls(client, request); err != nil {
+		return nil, err
+	}
 	if err := validateRequest(c); err != nil {
 		return nil, err
+	}
+	if len(c.tools) == 0 {
+		// Auto and none both leave the model with no callable tools.
+		c.choice = ""
 	}
 	if options.DropUnsupportedParameters {
 		c.omitUnsupportedTargetParameters(upstream)
