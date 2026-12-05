@@ -5,20 +5,32 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/Token-360/llm-protocol-translator.svg)](https://pkg.go.dev/github.com/Token-360/llm-protocol-translator)
 [![Go 1.24+](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go)](go.mod)
 [![License Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/Token-360/llm-protocol-translator?include_prereleases)](https://github.com/Token-360/llm-protocol-translator/releases)
 
-Translate requests, JSON responses, and live SSE events across **OpenAI Chat Completions**, **Anthropic Messages**, **OpenAI Responses**, and **Gemini GenerateContent**. All 12 directed pairs share one Go API. Your application owns model selection, credentials, and HTTP transport. The library uses only the Go standard library.
+Your proxy, gateway, or agent runtime already speaks **OpenAI Chat Completions**, **Anthropic Messages**, **OpenAI Responses**, or **Gemini GenerateContent**. The upstream you need to call often speaks a different one. This library translates requests, JSON responses, and live SSE across all **12 directed pairs** with one Go API.
+
+Your application owns model selection, credentials, and HTTP transport. The library uses only the Go standard library.
+
+| Client \ Upstream | Chat Completions | Messages | Responses | GenerateContent |
+| --- | --- | --- | --- | --- |
+| Chat Completions | — | ✓ | ✓ | ✓ |
+| Messages | ✓ | — | ✓ | ✓ |
+| Responses | ✓ | ✓ | — | ✓ |
+| GenerateContent | ✓ | ✓ | ✓ | — |
 
 - **Stream as it arrives.** Forward text deltas immediately, or assemble upstream SSE into one downstream JSON response.
 - **Keep tool conversations intact.** Preserve tool call IDs, JSON argument precision, and Gemini function-call signatures across turns.
 - **Choose how strict to be.** Reject unsupported controls by default, or opt into dropping known optional controls on a cross-protocol route.
 
-## Quickstart
+## Install
 
 ```sh
-go get github.com/Token-360/llm-protocol-translator@main
+go get github.com/Token-360/llm-protocol-translator@v0.1.0
 ```
 
-A Chat request can become a Messages request while retaining its explicit output budget.
+## Quickstart
+
+A Chat request becomes a Messages request while retaining its explicit output budget.
 
 ```go
 package main
@@ -53,6 +65,26 @@ func main() {
 ```
 
 `max_completion_tokens` becomes `max_tokens`, and the unsupported `seed` is omitted. When the target is Gemini, the caller selects the model and streaming operation in the upstream URL.
+
+## Examples
+
+Runnable samples live under [`examples/`](examples):
+
+```sh
+go run ./examples/chat_to_messages      # Chat request → Messages request
+go run ./examples/stream_gemini_to_chat # Gemini SSE → Chat SSE + assembled JSON
+go run ./examples/tools_roundtrip       # Tool history + JSON response round-trip
+```
+
+## Why this library
+
+| Approach | Cost |
+| --- | --- |
+| Hand-written converters per pair | 12 request paths × stream + tools + usage drift |
+| Force every client onto one vendor SDK | Breaks existing OpenAI / Anthropic / Gemini clients |
+| **This library** | One API for request, JSON response, and SSE; stdlib only |
+
+Use it inside an LLM gateway, evaluation harness, or multi-provider router when the public surface and the upstream wire format disagree.
 
 ## Parameter policy
 
