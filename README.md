@@ -90,6 +90,8 @@ Use it inside an LLM gateway, evaluation harness, or multi-provider router when 
 
 Use strict mode to surface incompatibilities. Set `DropUnsupportedParameters: true` to enable **fail-open mode** for known optional controls. For example, the bridge can omit `top_k` when translating Messages to Responses, or translate Chat's `frequency_penalty` to Gemini's `frequencyPenalty`. The maximum output budget and tool schema constraints remain intact. Malformed requests, invalid values for supported fields, and unavailable conversation state still return errors. For same-protocol requests, forward the native request so the upstream can apply its own validation.
 
+Structured-output requests preserve the provided JSON Schema across Chat, Responses, Messages and Gemini's `responseJsonSchema` where the destination can express the requested format. Thinking controls preserve explicit effort or token budgets when the destination supports that form. A mismatched budget, schema or provider-native continuation returns an error rather than changing the requested behavior.
+
 ## Responses and streaming
 
 - **JSON** uses `TranslateResponseWithOptions`. Supply the public model name and response ID when they differ from upstream identifiers.
@@ -100,7 +102,11 @@ Use strict mode to surface incompatibilities. Set `DropUnsupportedParameters: tr
 
 The shared request surface includes ordered instructions, text, inline images, custom function tools, and explicit tool-call and tool-result history. The shared response surface covers one candidate, text and function calls, terminal status, and upstream token usage.
 
-When clients replay Gemini tool calls, keep the emitted tool identifiers and assistant history intact. Stateful Responses continuation, hosted tools, unsupported media or reasoning formats, and instructions that the target cannot represent can still produce compatibility errors.
+When clients replay Gemini tool calls, keep the emitted tool identifiers and assistant history intact.
+
+For a **Responses client with a Gemini upstream**, Gemini signatures attached to text or thoughts are carried in Responses `reasoning.encrypted_content`. The value is opaque and specific to this bridge. Use the complete `output` in the next request's `input`, keeping the item order and the original tool call IDs. With SSE, use the finalized items from `response.output_item.done` or `response.completed`. The bridge accepts `store: false` and `include: ["reasoning.encrypted_content"]` for this stateless flow. Route the continuation to the same issuing upstream.
+
+Stateful Responses continuation, hosted tools, unsupported media or reasoning formats, and instructions that the target cannot represent can still produce compatibility errors.
 
 ## Tests
 

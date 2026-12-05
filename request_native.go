@@ -8,7 +8,7 @@ import (
 
 func decodeMessagesConversation(body map[string]any) (conversation, error) {
 	c := conversation{model: str(body["model"]), stream: body["stream"], maxTokens: body["max_tokens"], temperature: body["temperature"], topP: body["top_p"], topK: body["top_k"]}
-	if err := checkFields(body, "model", "messages", "system", "stream", "max_tokens", "temperature", "top_p", "top_k", "stop_sequences", "tools", "tool_choice", "metadata"); err != nil {
+	if err := checkFields(body, "model", "messages", "system", "stream", "max_tokens", "temperature", "top_p", "top_k", "stop_sequences", "tools", "tool_choice", "metadata", "thinking", "output_config"); err != nil {
 		return c, err
 	}
 	if c.maxTokens == nil {
@@ -160,8 +160,16 @@ func appendMessagesBlock(t *turn, p map[string]any) error {
 			return err
 		}
 		kind, sig, ok := DecodeSignature(str(p["signature"]))
-		if t.role != "assistant" || !ok {
-			return errors.New("provider-native thinking cannot be translated")
+		if t.role != "assistant" {
+			return errors.New("Messages thinking requires an assistant turn")
+		}
+		if !ok {
+			native, err := messagesReasoningBlock(p)
+			if err != nil {
+				return err
+			}
+			t.blocks = append(t.blocks, native)
+			return nil
 		}
 		switch kind {
 		case "text":
@@ -179,6 +187,15 @@ func appendMessagesBlock(t *turn, p map[string]any) error {
 		case "thought":
 			b = block{kind: "thought", text: str(p["thinking"]), signature: sig}
 		}
+	case "redacted_thinking":
+		if t.role != "assistant" {
+			return errors.New("Messages thinking requires an assistant turn")
+		}
+		native, err := messagesReasoningBlock(p)
+		if err != nil {
+			return err
+		}
+		b = native
 	default:
 		return fmt.Errorf("unsupported Messages content type %q", str(p["type"]))
 	}
@@ -197,7 +214,7 @@ func decodeGeminiConversation(body map[string]any) (conversation, error) {
 		if cfg == nil {
 			return c, errors.New("generationConfig must be an object")
 		}
-		if err := checkFields(cfg, "maxOutputTokens", "temperature", "topP", "topK", "stopSequences", "candidateCount", "frequencyPenalty", "presencePenalty", "seed"); err != nil {
+		if err := checkFields(cfg, "maxOutputTokens", "temperature", "topP", "topK", "stopSequences", "candidateCount", "frequencyPenalty", "presencePenalty", "seed", "responseMimeType", "responseJsonSchema", "responseSchema", "thinkingConfig"); err != nil {
 			return c, err
 		}
 		c.maxTokens, c.temperature, c.topP, c.topK = cfg["maxOutputTokens"], cfg["temperature"], cfg["topP"], cfg["topK"]
@@ -334,14 +351,32 @@ func decodeGeminiConversation(body map[string]any) (conversation, error) {
 	}
 	if raw := body["toolConfig"]; raw != nil {
 		cfg := object(raw)
+		if cfg == nil {
+			return c, errors.New("toolConfig must be an object")
+		}
 		if err := checkFields(cfg, "functionCallingConfig"); err != nil {
 			return c, err
 		}
-		fc := object(cfg["functionCallingConfig"])
+		rawCalling := cfg["functionCallingConfig"]
+		fc := object(rawCalling)
+		if rawCalling != nil && fc == nil {
+			return c, errors.New("functionCallingConfig must be an object")
+		}
 		if err := checkFields(fc, "mode", "allowedFunctionNames"); err != nil {
 			return c, err
 		}
-		names := list(fc["allowedFunctionNames"])
+		var names []any
+		if rawNames := fc["allowedFunctionNames"]; rawNames != nil {
+			names, err = requireList(rawNames, "allowedFunctionNames")
+			if err != nil {
+				return c, err
+			}
+			for _, name := range names {
+				if strings.TrimSpace(str(name)) == "" {
+					return c, errors.New("allowedFunctionNames must contain non-empty strings")
+				}
+			}
+		}
 		switch str(fc["mode"]) {
 		case "AUTO", "":
 			c.choice = "auto"
@@ -407,7 +442,7 @@ func geminiBlock(p map[string]any) (block, error) {
 		if p["thought"] == true {
 			kind = "thought"
 		}
-		return block{kind: kind, text: str(p["text"]), signature: sig}, nil
+		return block{kind: kind, text: str(p["text"]), signature: sig, signatureOnly: p["text"] == nil}, nil
 	default:
 		return block{}, errors.New("unsupported Gemini part")
 	}
