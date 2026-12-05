@@ -491,14 +491,17 @@ func encodeResponse(target Protocol, r response) (map[string]any, error) {
 		out := responsesEnvelope(r)
 		output := []any{}
 		for i, b := range r.blocks {
-			item, err := responsesOutputItem(r, i, b, "completed")
+			status := "completed"
+			if out["status"] == "incomplete" && i == len(r.blocks)-1 {
+				status = "incomplete"
+			}
+			items, err := responsesOutputItems(r, len(output), b, status)
 			if err != nil {
 				return nil, err
 			}
-			if out["status"] == "incomplete" && i == len(r.blocks)-1 {
-				item["status"] = "incomplete"
+			for _, item := range items {
+				output = append(output, item)
 			}
-			output = append(output, item)
 		}
 		out["output"] = output
 		return out, nil
@@ -552,9 +555,6 @@ func responsesEnvelope(r response) map[string]any {
 func responsesOutputItem(r response, i int, b block, status string) (map[string]any, error) {
 	switch b.kind {
 	case "text", "refusal":
-		if b.signature != "" {
-			return nil, errors.New("Responses cannot encode a signed Gemini text part")
-		}
 		content := map[string]any{"type": "output_text", "text": b.text, "annotations": []any{}, "logprobs": []any{}}
 		if b.kind == "refusal" {
 			content = map[string]any{"type": "refusal", "refusal": b.text}

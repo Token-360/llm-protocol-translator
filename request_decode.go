@@ -76,6 +76,14 @@ func decodeOpenAIConversation(source Protocol, body map[string]any) (conversatio
 		return c, err
 	}
 	for _, item := range items {
+		if item := object(item); source == Responses && item["type"] == "reasoning" {
+			var err error
+			c.turns, err = appendResponsesReplay(c.turns, item)
+			if err != nil {
+				return c, err
+			}
+			continue
+		}
 		t, err := decodeOpenAITurn(source, object(item))
 		if err != nil {
 			return c, err
@@ -101,7 +109,11 @@ func decodeOpenAIConversation(source Protocol, body map[string]any) (conversatio
 			if def["strict"] != nil && def["strict"] != false {
 				return c, errors.New("strict tool constraints are not portable")
 			}
-			c.tools = append(c.tools, tool{str(def["name"]), str(def["description"]), object(def["parameters"])})
+			schema := object(def["parameters"])
+			if def["parameters"] == nil {
+				schema = map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}
+			}
+			c.tools = append(c.tools, tool{str(def["name"]), str(def["description"]), schema})
 		}
 	}
 	mode, name := str(body["tool_choice"]), ""
