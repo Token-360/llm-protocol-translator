@@ -10,7 +10,7 @@ func pruneOptionalRequestParameters(client Protocol, body map[string]any) map[st
 	case ChatCompletions:
 		return withoutParameters(body, "logprobs", "top_logprobs", "min_p", "min_tokens", "min_completion_tokens")
 	case Messages:
-		return withoutParameters(body, "service_tier")
+		return withoutParameters(body, "service_tier", "cache_control")
 	case Responses:
 		return withoutParameters(body, "top_logprobs", "seed", "min_output_tokens")
 	case GenerateContent:

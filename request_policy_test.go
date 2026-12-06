@@ -114,3 +114,15 @@ func TestMessagesFailOpenDropsOnlyCacheBreakpoints(t *testing.T) {
 		}
 	}
 }
+
+func TestMessagesFailOpenDropsAutomaticCacheControl(t *testing.T) {
+	request := []byte(`{"model":"example","max_tokens":64,"cache_control":{"type":"ephemeral"},
+		"messages":[{"role":"user","content":"hello"}]}`)
+	if _, err := TranslateRequest(Messages, GenerateContent, request); err == nil || !strings.Contains(err.Error(), "cache_control") {
+		t.Fatalf("strict conversion error = %v, want unsupported cache_control", err)
+	}
+	wire, err := TranslateRequestWithOptions(Messages, GenerateContent, request, RequestOptions{DropUnsupportedParameters: true})
+	if err != nil || strings.Contains(string(wire), "cache_control") || !strings.Contains(string(wire), "hello") {
+		t.Fatalf("unexpected translation: %s, %v", wire, err)
+	}
+}
