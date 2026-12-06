@@ -121,3 +121,85 @@ func TestResponsesReplayRejectsDetachedAndForeignState(t *testing.T) {
 		}
 	}
 }
+
+func TestGeminiUnsignedSummaryBeforeSignedAnswer(t *testing.T) {
+	frames := []string{
+		`{"candidates":[{"content":{"parts":[{"text":"display summary","thought":true}]}}]}`,
+		`{"candidates":[{"content":{"parts":[{"text":"answer","thoughtSignature":"original=="}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":2,"candidatesTokenCount":1,"thoughtsTokenCount":1}}`,
+	}
+	for _, client := range []Protocol{Messages, Responses} {
+		t.Run(string(client), func(t *testing.T) {
+			stream, err := NewStreamTranslator(client, GenerateContent, "public", "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, frame := range frames {
+				if _, err := stream.Push(json.RawMessage(frame)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := stream.Finish(); err != nil {
+				t.Fatal(err)
+			}
+			wire, err := stream.ResponseJSON()
+			if err != nil {
+				t.Fatal(err)
+			}
+			response, err := decodeObject(wire)
+			if err != nil {
+				t.Fatal(err)
+			}
+			direct, err := TranslateResponseWithOptions(client, GenerateContent, json.RawMessage(
+				`{"candidates":[{"content":{"parts":[{"text":"display summary","thought":true},{"text":"answer","thoughtSignature":"original=="}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":2,"candidatesTokenCount":1,"thoughtsTokenCount":1}}`),
+				ResponseOptions{Model: "public", ID: "test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			directResponse, err := decodeObject(direct)
+			if err != nil {
+				t.Fatal(err)
+			}
+			contentField := "content"
+			if client == Responses {
+				contentField = "output"
+			}
+			if !reflect.DeepEqual(directResponse[contentField], response[contentField]) {
+				t.Fatalf("direct response and buffered stream differ: %s and %s", direct, wire)
+			}
+
+			request := map[string]any{"model": "public"}
+			prompt := map[string]any{"role": "user", "content": "test"}
+			follow := map[string]any{"role": "user", "content": "continue"}
+			if client == Messages {
+				if strings.Contains(string(wire), "display summary") {
+					t.Fatalf("unsigned summary appeared in a Messages block: %s", wire)
+				}
+				request["max_tokens"] = 32
+				request["messages"] = []any{prompt, map[string]any{"role": "assistant", "content": response["content"]}, follow}
+			} else {
+				if !strings.Contains(string(wire), "display summary") {
+					t.Fatalf("missing Responses summary: %s", wire)
+				}
+				history := append([]any{prompt}, list(response["output"])...)
+				request["input"] = append(history, follow)
+			}
+			raw, err := json.Marshal(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			replay, err := TranslateRequest(client, GenerateContent, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			decoded, err := decodeObject(replay)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parts := list(object(list(decoded["contents"])[1])["parts"])
+			want := []any{map[string]any{"text": "answer", "thoughtSignature": "original=="}}
+			if !reflect.DeepEqual(parts, want) {
+				t.Fatalf("unexpected replay parts: %s", replay)
+			}
+		})
+	}
+}
