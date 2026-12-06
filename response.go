@@ -481,6 +481,10 @@ func encodeResponse(target Protocol, r response) (map[string]any, error) {
 	case Messages:
 		content := []any{}
 		for _, b := range r.blocks {
+			if b.kind == "thought" && b.signature == "" && b.reasoningProtocol == "" {
+				// Unsigned Gemini summaries cannot form replayable Messages blocks.
+				continue
+			}
 			switch b.kind {
 			case "refusal":
 				content = append(content, map[string]any{"type": "text", "text": b.text})

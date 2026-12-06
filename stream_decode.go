@@ -543,7 +543,9 @@ func (s *streamConversion) readGemini(chunk map[string]any) error {
 			s.latestGeminiText = nil
 		}
 		if s.target == Messages && b.kind == "thought" && b.signature == "" {
-			return errors.New("Gemini returned an unsigned thought block")
+			// Gemini streams display-only summaries without a signature. A
+			// Messages thinking block must carry a replayable signature.
+			continue
 		}
 		if b.kind == "tool" {
 			b.geminiID = true
