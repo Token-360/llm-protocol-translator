@@ -82,3 +82,35 @@ func TestConditionalDropDoesNotMutateOriginalParameters(t *testing.T) {
 		t.Fatal("a request sent to a different route lost the original control")
 	}
 }
+
+func TestMessagesFailOpenDropsOnlyCacheBreakpoints(t *testing.T) {
+	request := []byte(`{"model":"example","max_tokens":64,
+		"system":[{"type":"text","text":"system message","cache_control":{"type":"ephemeral","ttl":"1h"}}],
+		"messages":[{"role":"user","content":[{"type":"text","text":"call the tool","cache_control":{"type":"ephemeral"}}]},
+			{"role":"assistant","content":[{"type":"tool_use","id":"call_1","name":"lookup","input":{"cache_control":"argument"},"cache_control":{"type":"ephemeral"}}]},
+			{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_1","content":"result","cache_control":{"type":"ephemeral"}}]}],
+		"tools":[{"name":"lookup","input_schema":{"type":"object","properties":{"cache_control":{"type":"string"}}},"cache_control":{"type":"ephemeral"}}]}`)
+	for _, target := range []Protocol{ChatCompletions, Responses, GenerateContent} {
+		t.Run(string(target), func(t *testing.T) {
+			if _, err := TranslateRequest(Messages, target, request); err == nil || !strings.Contains(err.Error(), "cache_control") {
+				t.Fatalf("strict conversion error = %v, want unsupported cache_control", err)
+			}
+			wire, err := TranslateRequestWithOptions(Messages, target, request, RequestOptions{DropUnsupportedParameters: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(wire), "ephemeral") || strings.Count(string(wire), "cache_control") != 2 ||
+				!strings.Contains(string(wire), "call the tool") || !strings.Contains(string(wire), "result") {
+				t.Fatalf("unexpected translation: %s", wire)
+			}
+		})
+	}
+	for _, request := range []string{
+		`{"model":"example","max_tokens":64,"messages":[{"role":"user","content":[{"type":"text","typo":"hi","cache_control":{"type":"ephemeral"}}]}]}`,
+		`{"model":"example","max_tokens":64,"messages":[{"role":"user","content":[{"type":["text"],"cache_control":{"type":"ephemeral"}}]}]}`,
+	} {
+		if _, err := TranslateRequestWithOptions(Messages, GenerateContent, []byte(request), RequestOptions{DropUnsupportedParameters: true}); err == nil {
+			t.Fatalf("malformed content accepted: %s", request)
+		}
+	}
+}

@@ -30,6 +30,33 @@ func pruneOptionalRequestParameters(client Protocol, body map[string]any) map[st
 	}
 }
 
+// dropMessagesCacheControls receives the privately decoded request. It only
+// visits cache breakpoint positions on Messages envelopes, never tool inputs
+// or schemas, where a property named cache_control is ordinary user data.
+func dropMessagesCacheControls(body map[string]any) {
+	for _, raw := range list(body["system"]) {
+		part := object(raw)
+		if part["type"] == "text" {
+			delete(part, "cache_control")
+		}
+	}
+	for _, raw := range list(body["messages"]) {
+		for _, rawPart := range list(object(raw)["content"]) {
+			part := object(rawPart)
+			switch part["type"] {
+			case "text", "image", "tool_use", "tool_result":
+				delete(part, "cache_control")
+			}
+		}
+	}
+	for _, raw := range list(body["tools"]) {
+		tool := object(raw)
+		if tool["type"] == nil || tool["type"] == "custom" {
+			delete(tool, "cache_control")
+		}
+	}
+}
+
 func withoutParameters(input map[string]any, fields ...string) map[string]any {
 	var out map[string]any
 	for _, field := range fields {

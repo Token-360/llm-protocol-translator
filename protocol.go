@@ -56,6 +56,9 @@ func TranslateRequestWithOptions(client, upstream Protocol, raw json.RawMessage,
 	}
 	if options.DropUnsupportedParameters {
 		request = pruneOptionalRequestParameters(client, request)
+		if client == Messages {
+			dropMessagesCacheControls(request)
+		}
 	}
 	c, err := decodeConversation(client, request)
 	if err != nil {
