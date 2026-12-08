@@ -15,9 +15,9 @@ Your application owns model selection, credentials, and HTTP transport. The libr
 
 The 12-second demo converts a Chat Completions request into a Gemini request, then translates synthetic Gemini SSE into Chat Completions, Anthropic Messages, and OpenAI Responses streams.
 
-[![Terminal demo of a Chat Completions request translated to Gemini and Gemini SSE translated into three client formats](docs/assets/protocol-translator-stream.gif)](docs/assets/protocol-translator-stream.mp4)
+https://github.com/user-attachments/assets/dc3430ad-cde1-4736-a30d-ff46c5c004f0
 
-[Download the MP4](docs/assets/protocol-translator-stream.mp4?raw=true)
+[MP4 in the repository](docs/assets/protocol-translator-stream.mp4)
 
 Run the Gemini-to-Chat streaming example from any directory with Go 1.24 or newer. Go downloads the tagged example on the first run.
 
