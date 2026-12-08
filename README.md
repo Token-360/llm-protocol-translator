@@ -13,7 +13,13 @@ Your application owns model selection, credentials, and HTTP transport. The libr
 
 ## Try it without API keys
 
-Run the streaming demo from any directory with Go 1.24 or newer. Go downloads the tagged example on the first run.
+The 12-second demo converts a Chat Completions request into a Gemini request, then translates synthetic Gemini SSE into Chat Completions, Anthropic Messages, and OpenAI Responses streams.
+
+[![Terminal demo of a Chat Completions request translated to Gemini and Gemini SSE translated into three client formats](docs/assets/protocol-translator-stream.gif)](docs/assets/protocol-translator-stream.mp4)
+
+[Download the MP4](docs/assets/protocol-translator-stream.mp4?raw=true)
+
+Run the Gemini-to-Chat streaming example from any directory with Go 1.24 or newer. Go downloads the tagged example on the first run.
 
 ```sh
 go run github.com/Token-360/llm-protocol-translator/examples/stream_gemini_to_chat@v0.1.0
