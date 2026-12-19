@@ -271,7 +271,12 @@ func (s *streamConversion) emitWhole(out *outgoingEvents, b *streamBlock) error 
 			return fmt.Errorf("Chat cannot encode %q output", value.kind)
 		}
 		if item := chatReasoningItem(value, offset); item != nil {
-			s.chatChunk(out, map[string]any{"reasoning": []any{item}}, nil, nil)
+			delta := map[string]any{"reasoning": []any{item}}
+			if details := chatReasoningDetails([]any{item}, s.reasoningDetailIndex); len(details) > 0 {
+				delta["reasoning_details"] = details
+				s.reasoningDetailIndex += len(details)
+			}
+			s.chatChunk(out, delta, nil, nil)
 		}
 	case Responses:
 		items, err := responsesOutputItems(s.r, s.wireIndex, b.value(), s.responsesItemStatus())

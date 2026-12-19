@@ -470,6 +470,9 @@ func encodeResponse(target Protocol, r response) (map[string]any, error) {
 		}
 		if len(replay) > 0 {
 			message["reasoning"] = replay
+			if details := chatReasoningDetails(replay, 0); len(details) > 0 {
+				message["reasoning_details"] = details
+			}
 		}
 		set(message, "reasoning_content", nonempty(reasoning.String()))
 		out := map[string]any{"id": r.id, "object": "chat.completion", "created": r.created, "model": r.model,
