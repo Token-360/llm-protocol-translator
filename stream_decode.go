@@ -470,6 +470,29 @@ func setStreamArguments(b *streamBlock, args string) error {
 	return nil
 }
 
+// sameResponsesReasoningItem reports whether a closed streamed reasoning item
+// matches the terminal one. Some Responses upstreams re-encrypt the same
+// reasoning between output_item.done and response.completed: the ciphertext
+// differs while every other field matches. Both forms replay upstream, so only
+// that case is accepted. Any other drift still fails the stream.
+func sameResponsesReasoningItem(streamed, terminal map[string]any) bool {
+	if str(streamed["encrypted_content"]) == "" || str(terminal["encrypted_content"]) == "" {
+		return objectJSON(streamed) == objectJSON(terminal)
+	}
+	a, b := map[string]any{}, map[string]any{}
+	for k, v := range streamed {
+		if k != "encrypted_content" {
+			a[k] = v
+		}
+	}
+	for k, v := range terminal {
+		if k != "encrypted_content" {
+			b[k] = v
+		}
+	}
+	return objectJSON(a) == objectJSON(b)
+}
+
 func (s *streamConversion) reconcileResponses(r response) error {
 	if len(s.blocks) > len(r.blocks) {
 		return errors.New("Responses terminal output omitted streamed blocks")
@@ -496,10 +519,15 @@ func (s *streamConversion) reconcileResponses(r response) error {
 			}
 			b.id, b.name, b.args = full.id, full.name, full.args
 		} else if b.kind == "thought" {
-			if b.closed && objectJSON(b.reasoningItem) != objectJSON(full.reasoningItem) {
-				return errors.New("Responses terminal output changed reasoning history")
+			if b.closed {
+				// The streamed item was already emitted to the client, so it
+				// stays authoritative for replay once it has been closed.
+				if !sameResponsesReasoningItem(b.reasoningItem, full.reasoningItem) {
+					return errors.New("Responses terminal output changed reasoning history")
+				}
+			} else {
+				b.block = full
 			}
-			b.block = full
 		} else if err := setStreamText(b, full.text); err != nil {
 			return err
 		}
