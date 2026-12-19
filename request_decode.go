@@ -170,7 +170,7 @@ func decodeOpenAITurn(source Protocol, item map[string]any) (turn, error) {
 		t.blocks = append(t.blocks, parts...)
 	}
 	if source == ChatCompletions {
-		if err := restoreChatGeminiReasoning(&t, item["reasoning"]); err != nil {
+		if err := restoreChatReasoning(&t, item); err != nil {
 			return t, err
 		}
 		if summary := item["reasoning_content"]; summary != nil {
