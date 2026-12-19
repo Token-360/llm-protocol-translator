@@ -1,66 +1,94 @@
 package protocolbridge
 
-import "strings"
-
-// OpenRouter-compatible reasoning_details carries replayable Responses
-// reasoning items inside Chat messages next to the native reasoning field. The
-// ciphertext and item ID are copied verbatim: they are provider-scoped
-// continuation state, not displayable text.
-const (
-	chatDetailEncryptedType = "reasoning.encrypted"
-	chatDetailResponsesV1   = "openai-responses-v1"
+import (
+	"fmt"
+	"strconv"
+	"strings"
 )
 
-// isReplayableResponsesItem reports whether a reasoning item carries the
-// ciphertext needed to resume the Responses continuation.
-func isReplayableResponsesItem(item map[string]any) bool {
-	return item["type"] == "reasoning" && str(item["encrypted_content"]) != ""
-}
+// Chat messages carry replayable reasoning twice: natively under reasoning and
+// in the OpenRouter-compatible reasoning_details extension. Each entry keeps
+// the provider's opaque state verbatim; format names the issuing protocol.
+const (
+	chatDetailText      = "reasoning.text"
+	chatDetailEncrypted = "reasoning.encrypted"
 
-// chatReasoningDetails mirrors replayable Responses reasoning items into
+	chatDetailResponses = "openai-responses-v1"
+	chatDetailClaude    = "anthropic-claude-v1"
+	chatDetailGemini    = "google-gemini-v1"
+
+	// Gemini signatures depend on their position in the assistant content, so
+	// the detail payload carries the content span next to the native signature.
+	chatDetailGeminiPrefix = "llmp-gc-chat-v1:"
+)
+
+// chatReasoningDetails mirrors native Chat reasoning items into
 // reasoning_details. startIndex continues numbering across stream frames of
-// one assistant message.
+// one assistant message. Items without replayable state are skipped.
 func chatReasoningDetails(items []any, startIndex int) []any {
 	var out []any
 	for _, raw := range items {
-		item := object(raw)
-		if !isReplayableResponsesItem(item) {
+		detail := chatReasoningDetail(object(raw))
+		if detail == nil {
 			continue
 		}
-		detail := map[string]any{
-			"type":   chatDetailEncryptedType,
-			"data":   str(item["encrypted_content"]),
-			"format": chatDetailResponsesV1,
-			"index":  startIndex + len(out),
-		}
-		if id := str(item["id"]); id != "" {
-			detail["id"] = id
-		}
+		detail["index"] = startIndex + len(out)
 		out = append(out, detail)
 	}
 	return out
 }
 
-// chatDetailItems restores Responses reasoning items from reasoning_details
-// entries in the Responses wire format, in array order without repeats. Other
-// formats and text or summary entries are ignored.
-func chatDetailItems(raw any) []map[string]any {
-	details := list(raw)
+func chatReasoningDetail(item map[string]any) map[string]any {
+	switch item["type"] {
+	case "reasoning":
+		data := str(item["encrypted_content"])
+		if data == "" {
+			return nil
+		}
+		detail := map[string]any{"type": chatDetailEncrypted, "data": data, "format": chatDetailResponses}
+		if id := str(item["id"]); id != "" {
+			detail["id"] = id
+		}
+		return detail
+	case "redacted_thinking":
+		if data := str(item["data"]); data != "" {
+			return map[string]any{"type": chatDetailEncrypted, "data": data, "format": chatDetailClaude}
+		}
+	case "thinking":
+		signature := str(item["signature"])
+		if signature == "" {
+			return nil
+		}
+		kind, _, gemini := DecodeResponsesGeminiSignature(signature)
+		if !gemini {
+			return map[string]any{"type": chatDetailText, "text": str(item["thinking"]), "signature": signature, "format": chatDetailClaude}
+		}
+		offset, err := indexOf(item["text_offset"])
+		if err != nil {
+			return nil
+		}
+		text := str(item["thinking"])
+		if kind == "thought" || kind == "thought_signature_only" {
+			payload := fmt.Sprintf("%s%d:0:%s", chatDetailGeminiPrefix, offset, signature)
+			return map[string]any{"type": chatDetailText, "text": text, "signature": payload, "format": chatDetailGemini}
+		}
+		payload := fmt.Sprintf("%s%d:%d:%s", chatDetailGeminiPrefix, offset, len(text), signature)
+		return map[string]any{"type": chatDetailEncrypted, "data": payload, "format": chatDetailGemini}
+	}
+	return nil
+}
+
+// chatDetailItems restores native reasoning items from reasoning_details, in
+// array order without repeats. content is the assistant text that Gemini
+// entries index into. Unknown formats, display-only entries and malformed
+// payloads are ignored.
+func chatDetailItems(raw any, content string) []map[string]any {
 	seen := map[string]bool{}
 	var out []map[string]any
-	for _, entry := range details {
-		detail := object(entry)
-		if !strings.EqualFold(strings.TrimSpace(str(detail["type"])), chatDetailEncryptedType) ||
-			!strings.EqualFold(strings.TrimSpace(str(detail["format"])), chatDetailResponsesV1) {
+	for _, entry := range list(raw) {
+		item := chatDetailItem(object(entry), content)
+		if item == nil {
 			continue
-		}
-		encrypted := str(detail["data"])
-		if strings.TrimSpace(encrypted) == "" {
-			continue
-		}
-		item := map[string]any{"type": "reasoning", "encrypted_content": encrypted, "summary": []any{}}
-		if id := str(detail["id"]); id != "" {
-			item["id"] = id
 		}
 		keys := chatItemKeys(item)
 		repeated := false
@@ -78,31 +106,86 @@ func chatDetailItems(raw any) []map[string]any {
 	return out
 }
 
-// chatNativeReasoningItems reads the native reasoning field. It reports false
-// when the field carries anything other than Responses reasoning items, such
-// as Messages thinking blocks or Gemini signature replays.
-func chatNativeReasoningItems(raw any) ([]map[string]any, bool) {
-	if raw == nil {
-		return nil, true
-	}
-	if _, ok := raw.(string); ok {
-		return nil, true
-	}
-	items, ok := raw.([]any)
-	if !ok {
-		return nil, false
-	}
-	var out []map[string]any
-	for _, entry := range items {
-		item := object(entry)
-		if item["type"] != "reasoning" {
-			return nil, false
+func chatDetailItem(detail map[string]any, content string) map[string]any {
+	kind := strings.ToLower(strings.TrimSpace(str(detail["type"])))
+	switch strings.ToLower(strings.TrimSpace(str(detail["format"]))) {
+	case chatDetailResponses:
+		data := str(detail["data"])
+		if kind != chatDetailEncrypted || strings.TrimSpace(data) == "" {
+			return nil
 		}
-		if isReplayableResponsesItem(item) {
+		item := map[string]any{"type": "reasoning", "encrypted_content": data, "summary": []any{}}
+		if id := str(detail["id"]); id != "" {
+			item["id"] = id
+		}
+		return item
+	case chatDetailClaude:
+		switch kind {
+		case chatDetailText:
+			if signature := str(detail["signature"]); signature != "" {
+				return map[string]any{"type": "thinking", "thinking": str(detail["text"]), "signature": signature}
+			}
+		case chatDetailEncrypted:
+			if data := str(detail["data"]); data != "" {
+				return map[string]any{"type": "redacted_thinking", "data": data}
+			}
+		}
+	case chatDetailGemini:
+		payload := str(detail["data"])
+		if kind == chatDetailText {
+			payload = str(detail["signature"])
+		}
+		offset, length, signature, ok := decodeChatGeminiDetail(payload)
+		if !ok {
+			return nil
+		}
+		geminiKind, _, _ := DecodeResponsesGeminiSignature(signature)
+		thought := geminiKind == "thought" || geminiKind == "thought_signature_only"
+		if thought != (kind == chatDetailText) {
+			return nil
+		}
+		text := str(detail["text"])
+		if !thought {
+			if offset+length > len(content) {
+				return nil
+			}
+			text = content[offset : offset+length]
+		}
+		return map[string]any{"type": "thinking", "thinking": text, "signature": signature, "text_offset": offset}
+	}
+	return nil
+}
+
+func decodeChatGeminiDetail(payload string) (offset, length int, signature string, ok bool) {
+	rest, found := strings.CutPrefix(payload, chatDetailGeminiPrefix)
+	if !found {
+		return 0, 0, "", false
+	}
+	parts := strings.SplitN(rest, ":", 3)
+	if len(parts) != 3 {
+		return 0, 0, "", false
+	}
+	offset, offsetErr := strconv.Atoi(parts[0])
+	length, lengthErr := strconv.Atoi(parts[1])
+	if offsetErr != nil || lengthErr != nil || offset < 0 || length < 0 {
+		return 0, 0, "", false
+	}
+	if _, _, valid := DecodeResponsesGeminiSignature(parts[2]); !valid {
+		return 0, 0, "", false
+	}
+	return offset, length, parts[2], true
+}
+
+// chatNativeItems reads the native reasoning field. A string is display-only
+// and has no replay items.
+func chatNativeItems(raw any) []map[string]any {
+	var out []map[string]any
+	for _, entry := range list(raw) {
+		if item := object(entry); item != nil {
 			out = append(out, item)
 		}
 	}
-	return out, true
+	return out
 }
 
 // chatCarrierItems picks the more complete of the two Chat carriers. When one
@@ -139,13 +222,22 @@ func chatCarrierItems(native, details []map[string]any) []map[string]any {
 }
 
 // chatItemKeys lists every identity of a reasoning item so a carrier that
-// dropped the ID still matches the same ciphertext in the other carrier.
+// dropped an optional ID still matches the same opaque state in the other.
 func chatItemKeys(item map[string]any) []string {
-	keys := []string{"blob:" + str(item["encrypted_content"])}
-	if id := str(item["id"]); id != "" {
-		keys = append(keys, "id:"+id)
+	switch item["type"] {
+	case "reasoning":
+		keys := []string{"blob:" + str(item["encrypted_content"])}
+		if id := str(item["id"]); id != "" {
+			keys = append(keys, "id:"+id)
+		}
+		return keys
+	case "redacted_thinking":
+		return []string{"data:" + str(item["data"])}
+	case "thinking":
+		offset, _ := indexOf(item["text_offset"])
+		return []string{fmt.Sprintf("sig:%d:%s", offset, str(item["signature"]))}
 	}
-	return keys
+	return []string{"raw:" + objectJSON(item)}
 }
 
 func indexChatItems(items []map[string]any) map[string]map[string]any {
@@ -178,24 +270,58 @@ func chatCoversAll(index map[string]map[string]any, items []map[string]any) bool
 	return true
 }
 
-// restoreChatReasoning rebuilds Responses reasoning blocks from a Chat assistant
-// message. When reasoning_details is present and the native field holds only
-// Responses items, both carriers are reconciled by chatCarrierItems. Every other
-// shape keeps the existing native restore path unchanged.
+// restoreChatReasoning rebuilds reasoning blocks from a Chat assistant message.
+// Without reasoning_details the native field keeps its strict replay
+// semantics. With reasoning_details the client uses the provider-neutral
+// carrier, so restored reasoning is optional: it replays to its issuing
+// protocol and is dropped elsewhere, and history that cannot be restored
+// falls back to the native field alone.
 func restoreChatReasoning(t *turn, msg map[string]any) error {
-	details := chatDetailItems(msg["reasoning_details"])
-	native, nativeOnly := chatNativeReasoningItems(msg["reasoning"])
-	if len(details) == 0 || !nativeOnly {
+	content, _ := msg["content"].(string)
+	details := chatDetailItems(msg["reasoning_details"], content)
+	if len(details) == 0 {
 		return restoreChatGeminiReasoning(t, msg["reasoning"])
 	}
-	items := chatCarrierItems(native, details)
-	if len(items) == 0 {
-		return nil
-	}
-	blocks := make([]block, 0, len(items))
+	items := chatCarrierItems(chatNativeItems(msg["reasoning"]), details)
+	replay := make([]any, 0, len(items))
 	for _, item := range items {
-		blocks = append(blocks, responsesReasoningBlock(item))
+		replay = append(replay, item)
 	}
-	t.blocks = append(blocks, t.blocks...)
+	original := t.blocks
+	if err := restoreChatGeminiReasoning(t, replay); err != nil {
+		t.blocks = original
+		return restoreChatGeminiReasoning(t, msg["reasoning"])
+	}
+	for i := range t.blocks {
+		if t.blocks[i].replayProtocol() != "" {
+			t.blocks[i].optionalReplay = true
+		}
+	}
 	return nil
+}
+
+// replayProtocol names the protocol whose opaque state a block carries.
+func (b block) replayProtocol() Protocol {
+	if b.kind == "tool" {
+		return ""
+	}
+	if b.reasoningProtocol != "" {
+		return b.reasoningProtocol
+	}
+	if b.signature != "" {
+		return GenerateContent
+	}
+	return ""
+}
+
+// portableReplay drops optional replay state that the target cannot accept.
+// Reasoning is removed; signed text keeps its text without the signature.
+func portableReplay(target Protocol, b block) (block, bool) {
+	if !b.optionalReplay || b.replayProtocol() == target {
+		return b, true
+	}
+	if b.kind != "text" || b.text == "" {
+		return block{}, false
+	}
+	return block{kind: "text", text: b.text}, true
 }

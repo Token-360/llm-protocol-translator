@@ -59,6 +59,10 @@ func encodeOpenAIConversation(target Protocol, c conversation) (map[string]any, 
 			content = nil
 		}
 		for _, b := range t.blocks {
+			b, keep := portableReplay(target, b)
+			if !keep {
+				continue
+			}
 			switch b.kind {
 			case "text":
 				if b.signature != "" {
@@ -246,6 +250,10 @@ func encodeNativeConversation(target Protocol, c conversation, options RequestOp
 		}
 		parts := []any{}
 		for _, b := range t.blocks {
+			b, keep := portableReplay(target, b)
+			if !keep {
+				continue
+			}
 			p, err := encodeNativeBlock(target, b, calls)
 			if err != nil {
 				return nil, err
