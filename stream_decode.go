@@ -27,6 +27,7 @@ type streamConversion struct {
 	latestGeminiText                              *streamBlock
 	sawEvent                                      bool
 	chatContentBytes                              int
+	reasoningDetailIndex                          int
 	started                                       bool
 	cursor, wireIndex, toolIndex, sequence, bytes int
 }
