@@ -3,6 +3,7 @@ package protocolbridge
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 )
 
@@ -24,6 +25,7 @@ func encodeOpenAIConversation(target Protocol, c conversation) (map[string]any, 
 	set(out, "stream", c.stream)
 	set(out, "temperature", c.temperature)
 	set(out, "top_p", c.topP)
+	maps.Copy(out, c.openAIControls)
 	if target == ChatCompletions {
 		if c.stream == true {
 			out["stream_options"] = map[string]any{"include_usage": true}
