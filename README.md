@@ -108,6 +108,8 @@ Use strict mode to surface incompatibilities. Set `DropUnsupportedParameters: tr
 
 Structured-output requests preserve the provided JSON Schema across Chat, Responses, Messages and Gemini's `responseJsonSchema` where the destination can express the requested format. Thinking controls preserve explicit effort or token budgets when the destination supports that form. A mismatched budget, schema or provider-native continuation returns an error rather than changing the requested behavior.
 
+Chat and Responses share `parallel_tool_calls`, `user`, `safety_identifier`, `prompt_cache_key` and `prompt_cache_retention` under the same names, so these pass through unchanged between the two. Messages and Gemini have no equivalent: strict mode rejects them and fail-open mode omits them.
+
 ## Responses and streaming
 
 - **JSON** uses `TranslateResponseWithOptions`. Supply the public model name and response ID when they differ from upstream identifiers.

@@ -22,8 +22,13 @@ func decodeOpenAIConversation(source Protocol, body map[string]any) (conversatio
 	var c conversation
 	c.model, c.stream = str(body["model"]), body["stream"]
 	c.temperature, c.topP = body["temperature"], body["top_p"]
+	controls, err := decodeOpenAIControls(body)
+	if err != nil {
+		return c, err
+	}
+	c.openAIControls = controls
 	if source == ChatCompletions {
-		if err := checkFields(body, "model", "messages", "stream", "stream_options", "max_tokens", "max_completion_tokens", "temperature", "top_p", "stop", "tools", "tool_choice", "n", "frequency_penalty", "presence_penalty", "top_k", "seed", "response_format", "reasoning_effort", "reasoning"); err != nil {
+		if err := checkFields(body, "model", "messages", "stream", "stream_options", "max_tokens", "max_completion_tokens", "temperature", "top_p", "stop", "tools", "tool_choice", "n", "frequency_penalty", "presence_penalty", "top_k", "seed", "response_format", "reasoning_effort", "reasoning", "parallel_tool_calls", "user", "safety_identifier", "prompt_cache_key", "prompt_cache_retention"); err != nil {
 			return c, err
 		}
 		c.frequencyPenalty, c.presencePenalty = body["frequency_penalty"], body["presence_penalty"]
@@ -50,7 +55,7 @@ func decodeOpenAIConversation(source Protocol, body map[string]any) (conversatio
 			return c, errors.New("invalid stop sequence")
 		}
 	} else {
-		if err := checkFields(body, "model", "input", "instructions", "stream", "max_output_tokens", "temperature", "top_p", "tools", "tool_choice", "store", "text", "reasoning"); err != nil {
+		if err := checkFields(body, "model", "input", "instructions", "stream", "max_output_tokens", "temperature", "top_p", "tools", "tool_choice", "store", "text", "reasoning", "parallel_tool_calls", "user", "safety_identifier", "prompt_cache_key", "prompt_cache_retention"); err != nil {
 			return c, err
 		}
 		if value, exists := body["store"]; exists && value != false {

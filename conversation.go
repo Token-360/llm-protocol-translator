@@ -35,6 +35,33 @@ type conversation struct {
 	toolName                                string
 	format                                  *responseFormat
 	thinking                                *thinkingControl
+	// openAIControls holds controls that Chat Completions and Responses
+	// share under the same name and meaning.
+	openAIControls map[string]any
+}
+
+var sharedOpenAIControls = []string{"parallel_tool_calls", "user", "safety_identifier", "prompt_cache_key", "prompt_cache_retention"}
+
+func decodeOpenAIControls(body map[string]any) (map[string]any, error) {
+	var out map[string]any
+	for _, name := range sharedOpenAIControls {
+		value := body[name]
+		if value == nil {
+			continue
+		}
+		if name == "parallel_tool_calls" {
+			if _, ok := value.(bool); !ok {
+				return nil, errors.New("parallel_tool_calls must be a boolean")
+			}
+		} else if _, ok := value.(string); !ok {
+			return nil, fmt.Errorf("%s must be a string", name)
+		}
+		if out == nil {
+			out = map[string]any{}
+		}
+		out[name] = value
+	}
+	return out, nil
 }
 
 type tool struct {
@@ -190,6 +217,13 @@ func validateTargetControls(c conversation, target Protocol) error {
 
 	if c.topK != nil && target != Messages && target != GenerateContent {
 		return errors.New("target protocol lacks top_k")
+	}
+	if target != ChatCompletions && target != Responses {
+		for _, name := range sharedOpenAIControls {
+			if _, exists := c.openAIControls[name]; exists {
+				return fmt.Errorf("target protocol lacks %s", name)
+			}
+		}
 	}
 	if len(c.stops) > 0 && target == Responses {
 		return errors.New("Responses has no stop sequence field")

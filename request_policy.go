@@ -81,6 +81,9 @@ func (c *conversation) omitUnsupportedTargetParameters(target Protocol) {
 	if target == Responses {
 		c.stops = nil
 	}
+	if target != ChatCompletions && target != Responses {
+		c.openAIControls = nil
+	}
 	if !supportsPenalties(target) {
 		c.frequencyPenalty = nil
 		c.presencePenalty = nil
