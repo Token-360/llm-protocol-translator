@@ -174,3 +174,35 @@ func messagesReplayToolHistory(t *testing.T, blocks []any) []byte {
 	}
 	return raw
 }
+
+func TestMessagesResponsesReplayAuthenticatesApplicationContext(t *testing.T) {
+	key := bytes.Repeat([]byte{7}, 32)
+	base, err := NewMessagesResponsesReplay(key, "client-and-resource")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reasoning := map[string]any{"type": "reasoning", "id": "rs_context", "content": []any{
+		map[string]any{"type": "reasoning_text", "text": "sample"},
+	}}
+	issuer := base.WithReplayContext("first-resource")
+	token, err := issuer.seal(reasoning)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if context, err := base.ReadReplayContext(token); err != nil || context != "first-resource" {
+		t.Fatalf("context: %q, %v", context, err)
+	}
+	if _, err := base.WithReplayContext("different-resource").ReadReplayContext(token); err == nil {
+		t.Fatal("replayed another resource's context")
+	}
+	raw, err := base.seal(reasoning)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if context, err := base.ReadReplayContext(raw); err != nil || context != "" {
+		t.Fatalf("context-free replay changed: %q, %v", context, err)
+	}
+	if _, err := issuer.ReadReplayContext(raw); err == nil {
+		t.Fatal("issued replay accepted a context-free token")
+	}
+}

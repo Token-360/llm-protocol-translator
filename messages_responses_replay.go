@@ -16,8 +16,9 @@ const messagesResponsesReplayPrefix = "llmp-responses-v1:"
 // Scope must identify the caller and upstream replay boundary. Callers must
 // supply a stable secret key and the same scope when encoding and replaying.
 type MessagesResponsesReplay struct {
-	aead  cipher.AEAD
-	scope []byte
+	aead    cipher.AEAD
+	scope   []byte
+	context string
 }
 
 func NewMessagesResponsesReplay(key []byte, scope string) (*MessagesResponsesReplay, error) {
@@ -35,11 +36,37 @@ func NewMessagesResponsesReplay(key []byte, scope string) (*MessagesResponsesRep
 	return &MessagesResponsesReplay{aead: aead, scope: []byte(messagesResponsesReplayPrefix + scope)}, nil
 }
 
+// WithReplayContext returns a copy that carries application context inside
+// the replay data and requires the same context when restoring history.
+func (r *MessagesResponsesReplay) WithReplayContext(context string) *MessagesResponsesReplay {
+	if r == nil {
+		return nil
+	}
+	configured := *r
+	configured.context = context
+	return &configured
+}
+
+// ReadReplayContext authenticates a Messages replay block and returns any
+// application context it carries.
+func (r *MessagesResponsesReplay) ReadReplayContext(data string) (string, error) {
+	encoded, ok := strings.CutPrefix(data, messagesResponsesReplayPrefix)
+	if !ok {
+		return "", errors.New("invalid Messages Responses reasoning replay")
+	}
+	_, context, err := r.open(encoded)
+	return context, err
+}
+
 func (r *MessagesResponsesReplay) seal(item map[string]any) (string, error) {
 	if r == nil || r.aead == nil {
 		return "", errors.New("Messages Responses reasoning replay is not configured")
 	}
-	raw, err := json.Marshal(item)
+	payload := item
+	if r.context != "" {
+		payload = map[string]any{"context": r.context, "item": item}
+	}
+	raw, err := json.Marshal(payload)
 	if err != nil {
 		return "", err
 	}
@@ -50,26 +77,38 @@ func (r *MessagesResponsesReplay) seal(item map[string]any) (string, error) {
 	return messagesResponsesReplayPrefix + base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
-func (r *MessagesResponsesReplay) open(encoded string) (map[string]any, error) {
+func (r *MessagesResponsesReplay) open(encoded string) (map[string]any, string, error) {
 	if r == nil || r.aead == nil {
-		return nil, errors.New("Messages Responses reasoning replay is not configured")
+		return nil, "", errors.New("Messages Responses reasoning replay is not configured")
 	}
 	if len(encoded) > base64.RawURLEncoding.EncodedLen(streamByteLimit+r.aead.Overhead()) {
-		return nil, errors.New("Responses reasoning item exceeds the translation limit")
+		return nil, "", errors.New("Responses reasoning item exceeds the translation limit")
 	}
 	sealed, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil {
-		return nil, errors.New("invalid Messages Responses reasoning replay")
+		return nil, "", errors.New("invalid Messages Responses reasoning replay")
 	}
 	raw, err := r.aead.Open(sealed[:0], nil, sealed, r.scope)
 	if err != nil {
-		return nil, errors.New("invalid Messages Responses reasoning replay")
+		return nil, "", errors.New("invalid Messages Responses reasoning replay")
 	}
-	item, err := decodeObject(raw)
-	if err != nil || item["type"] != "reasoning" {
-		return nil, errors.New("invalid Messages Responses reasoning item")
+	payload, err := decodeObject(raw)
+	if err != nil {
+		return nil, "", errors.New("invalid Messages Responses reasoning item")
 	}
-	return item, nil
+	item := payload
+	var context string
+	if nested := object(payload["item"]); payload["type"] == nil && nested != nil {
+		item = nested
+		context = str(payload["context"])
+	}
+	if item["type"] != "reasoning" {
+		return nil, "", errors.New("invalid Messages Responses reasoning item")
+	}
+	if r.context != "" && r.context != context {
+		return nil, "", errors.New("Messages Responses reasoning replay context does not match")
+	}
+	return item, context, nil
 }
 
 func (r *MessagesResponsesReplay) restore(c *conversation) error {
@@ -82,7 +121,7 @@ func (r *MessagesResponsesReplay) restore(c *conversation) error {
 			if !ok {
 				continue
 			}
-			item, err := r.open(encoded)
+			item, _, err := r.open(encoded)
 			if err != nil {
 				return err
 			}
