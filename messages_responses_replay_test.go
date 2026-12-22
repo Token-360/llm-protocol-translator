@@ -33,6 +33,12 @@ func TestMessagesResponsesReasoningReplay(t *testing.T) {
 	var all []Event
 	for _, data := range []json.RawMessage{
 		json.RawMessage(`{"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"rs_test","summary":[]}}`),
+		json.RawMessage(`{"type":"response.content_part.added","output_index":0,"content_index":0,"part":{"type":"reasoning_text","text":""}}`),
+		json.RawMessage(`{"type":"response.reasoning_text.delta","output_index":0,"content_index":0,"delta":"upstream-"}`),
+		json.RawMessage(`{"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","id":"fc_test","call_id":"call_test","name":"get_status","arguments":""}}`),
+		json.RawMessage(`{"type":"response.reasoning_text.delta","output_index":0,"content_index":0,"delta":"reasoning"}`),
+		json.RawMessage(`{"type":"response.reasoning_text.done","output_index":0,"content_index":0,"text":"upstream-reasoning"}`),
+		json.RawMessage(`{"type":"response.content_part.done","output_index":0,"content_index":0,"part":{"type":"reasoning_text","text":"upstream-reasoning"}}`),
 		json.RawMessage(`{"type":"response.output_item.done","output_index":0,"item":` + string(reasoning) + `}`),
 		json.RawMessage(`{"type":"response.output_item.done","output_index":1,"item":` + string(call) + `}`),
 		json.RawMessage(`{"type":"response.completed","response":` + string(payload) + `}`),
