@@ -122,14 +122,7 @@ func MessagesToGenerateContent(body map[string]any) (map[string]any, error) {
 		if role == "assistant" {
 			role = "model"
 		}
-		if len(contents) > 0 {
-			last := object(contents[len(contents)-1])
-			if last["role"] == role {
-				last["parts"] = append(list(last["parts"]), parts...)
-				continue
-			}
-		}
-		contents = append(contents, map[string]any{"role": role, "parts": parts})
+		contents = appendGeminiContent(contents, role, parts)
 	}
 	if len(contents) == 0 {
 		return nil, fmt.Errorf("messages is required")
