@@ -50,6 +50,16 @@ func encodeOpenAIConversation(target Protocol, c conversation) (map[string]any, 
 				return
 			}
 			if target == ChatCompletions {
+				if t.role == "assistant" && len(items) > 0 {
+					previous := object(items[len(items)-1])
+					if previous["role"] == "assistant" && len(list(previous["tool_calls"])) > 0 {
+						// Chat keeps the assistant's text and calls together,
+						// so the tool messages can immediately follow their calls.
+						previous["content"] = append(contentBlocks(previous["content"]), content...)
+						content = nil
+						return
+					}
+				}
 				msg := map[string]any{"role": t.role, "content": content}
 				if len(content) == 1 && object(content[0])["type"] == "text" {
 					msg["content"] = object(content[0])["text"]
@@ -241,20 +251,26 @@ func encodeNativeConversation(target Protocol, c conversation, options RequestOp
 	}
 	calls := map[string]block{}
 	items := []any{}
-	contentKey := "parts"
-	if target == Messages {
-		contentKey = "content"
-	}
+	messagesUserHasInput := false
 	for _, t := range turns {
 		role := t.role
 		if target == GenerateContent && role == "assistant" {
 			role = "model"
+		}
+		if role != "user" {
+			messagesUserHasInput = false
 		}
 		parts := []any{}
 		for _, b := range t.blocks {
 			b, keep := portableReplay(target, b)
 			if !keep {
 				continue
+			}
+			if target == Messages && role == "user" {
+				if b.kind == "result" && messagesUserHasInput {
+					return nil, errors.New("Messages tool results must precede other user content in the turn")
+				}
+				messagesUserHasInput = messagesUserHasInput || b.kind != "result"
 			}
 			p, err := encodeNativeBlock(target, b, calls)
 			if err != nil {
@@ -265,14 +281,13 @@ func encodeNativeConversation(target Protocol, c conversation, options RequestOp
 		if len(parts) == 0 {
 			continue
 		}
-		if len(items) > 0 {
-			previous := object(items[len(items)-1])
-			if previous["role"] == role {
-				previous[contentKey] = append(list(previous[contentKey]), parts...)
-				continue
-			}
+		if target == Messages {
+			items = appendNativeContent(items, role, "content", parts, true)
+		} else if options.SeparateGeminiToolResults {
+			items = appendGeminiContent(items, role, parts)
+		} else {
+			items = appendNativeContent(items, role, "parts", parts, true)
 		}
-		items = append(items, map[string]any{"role": role, contentKey: parts})
 	}
 	if target == Messages {
 		out["messages"] = items
@@ -322,6 +337,41 @@ func encodeNativeConversation(target Protocol, c conversation, options RequestOp
 		}
 	}
 	return out, nil
+}
+
+func appendNativeContent(items []any, role, key string, parts []any, merge bool) []any {
+	if merge && len(items) > 0 {
+		previous := object(items[len(items)-1])
+		if previous["role"] == role {
+			previous[key] = append(list(previous[key]), parts...)
+			return items
+		}
+	}
+	return append(items, map[string]any{"role": role, key: parts})
+}
+
+// Gemini tool results and ordinary user input use the same role but belong in
+// separate contents. Coalesce only runs of the same kind, including results
+// for parallel calls that arrived in separate source messages.
+func appendGeminiContent(items []any, role string, parts []any) []any {
+	if role != "user" {
+		return appendNativeContent(items, role, "parts", parts, true)
+	}
+	for len(parts) > 0 {
+		isResult := object(parts[0])["functionResponse"] != nil
+		end := 1
+		for end < len(parts) && (object(parts[end])["functionResponse"] != nil) == isResult {
+			end++
+		}
+		merge := false
+		if len(items) > 0 {
+			previous := list(object(items[len(items)-1])["parts"])
+			merge = len(previous) > 0 && (object(previous[0])["functionResponse"] != nil) == isResult
+		}
+		items = appendNativeContent(items, role, "parts", parts[:end], merge)
+		parts = parts[end:]
+	}
+	return items
 }
 
 func encodeNativeBlock(target Protocol, b block, calls map[string]block) ([]any, error) {

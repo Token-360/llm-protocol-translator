@@ -51,6 +51,12 @@ type toolCall struct {
 }
 
 func MessagesToGenerateContent(body map[string]any) (map[string]any, error) {
+	return MessagesToGenerateContentWithToolResultSeparation(body, false)
+}
+
+// MessagesToGenerateContentWithToolResultSeparation translates a legacy
+// Messages request and optionally preserves Gemini tool-result boundaries.
+func MessagesToGenerateContentWithToolResultSeparation(body map[string]any, separateGeminiToolResults bool) (map[string]any, error) {
 	if err := onlyFields(body, "model", "messages", "system", "max_tokens", "temperature", "top_p", "top_k", "tools", "tool_choice", "stream", "metadata", "session_id"); err != nil {
 		return nil, err
 	}
@@ -122,14 +128,11 @@ func MessagesToGenerateContent(body map[string]any) (map[string]any, error) {
 		if role == "assistant" {
 			role = "model"
 		}
-		if len(contents) > 0 {
-			last := object(contents[len(contents)-1])
-			if last["role"] == role {
-				last["parts"] = append(list(last["parts"]), parts...)
-				continue
-			}
+		if separateGeminiToolResults {
+			contents = appendGeminiContent(contents, role, parts)
+		} else {
+			contents = appendNativeContent(contents, role, "parts", parts, true)
 		}
-		contents = append(contents, map[string]any{"role": role, "parts": parts})
 	}
 	if len(contents) == 0 {
 		return nil, fmt.Errorf("messages is required")
