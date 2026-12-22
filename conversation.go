@@ -81,6 +81,9 @@ type RequestOptions struct {
 	Model string
 	// Stream overrides the upstream body flag when the target has one.
 	Stream *bool
+	// SeparateGeminiToolResults keeps following user input in a separate
+	// content when the destination accepts consecutive Gemini user contents.
+	SeparateGeminiToolResults bool
 	// ResponsesReplay restores Responses reasoning from Messages history.
 	ResponsesReplay *MessagesResponsesReplay
 }

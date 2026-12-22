@@ -53,7 +53,9 @@ func TestToolTurnBoundariesAcrossProtocols(t *testing.T) {
 				continue
 			}
 			t.Run(string(source)+"_to_"+string(target), func(t *testing.T) {
-				raw, err := TranslateRequestWithOptions(source, target, json.RawMessage(toolTurnRequests[source]), RequestOptions{Model: "demo"})
+				raw, err := TranslateRequestWithOptions(source, target, json.RawMessage(toolTurnRequests[source]), RequestOptions{
+					Model: "demo", SeparateGeminiToolResults: target == GenerateContent,
+				})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -106,11 +108,27 @@ func TestLegacyMessagesToGeminiToolTurnBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := MessagesToGenerateContent(in)
+	out, err := MessagesToGenerateContentWithToolResultSeparation(in, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertGeminiToolTurnBoundary(t, out)
+}
+
+func TestGeminiDefaultKeepsAlternatingContents(t *testing.T) {
+	raw, err := TranslateRequest(ChatCompletions, GenerateContent, json.RawMessage(toolTurnRequests[ChatCompletions]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := decodeObject(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents := list(out["contents"])
+	requireTurnKinds(t, contents, "role", "user", "model", "user")
+	if parts := list(object(contents[2])["parts"]); len(parts) != 3 || object(parts[2])["text"] != "Use both results." {
+		t.Fatalf("Gemini default did not preserve the original format: %s", raw)
+	}
 }
 
 func TestMessagesRejectsToolResultAfterFollowup(t *testing.T) {

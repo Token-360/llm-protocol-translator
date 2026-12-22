@@ -283,8 +283,10 @@ func encodeNativeConversation(target Protocol, c conversation, options RequestOp
 		}
 		if target == Messages {
 			items = appendNativeContent(items, role, "content", parts, true)
-		} else {
+		} else if options.SeparateGeminiToolResults {
 			items = appendGeminiContent(items, role, parts)
+		} else {
+			items = appendNativeContent(items, role, "parts", parts, true)
 		}
 	}
 	if target == Messages {
