@@ -24,6 +24,8 @@ type tokenUsage struct {
 type ResponseOptions struct {
 	Model string
 	ID    string
+	// ResponsesReplay carries Responses reasoning in Messages responses.
+	ResponsesReplay *MessagesResponsesReplay
 }
 
 // TranslateResponse projects a complete upstream JSON response to the client
@@ -50,7 +52,7 @@ func TranslateResponseWithOptions(client, upstream Protocol, raw json.RawMessage
 	if opts.ID != "" {
 		r.id = opts.ID
 	}
-	out, err := encodeResponse(client, r)
+	out, err := encodeResponse(client, r, opts.ResponsesReplay)
 	if err != nil {
 		return nil, err
 	}
@@ -436,7 +438,7 @@ func validateResponseContent(r response) error {
 	return errors.New("terminal response contained no generated output")
 }
 
-func encodeResponse(target Protocol, r response) (map[string]any, error) {
+func encodeResponse(target Protocol, r response, replay *MessagesResponsesReplay) (map[string]any, error) {
 	if err := validateResponseContent(r); err != nil {
 		return nil, err
 	}
@@ -492,7 +494,7 @@ func encodeResponse(target Protocol, r response) (map[string]any, error) {
 			case "refusal":
 				content = append(content, map[string]any{"type": "text", "text": b.text})
 			default:
-				parts, err := encodeNativeBlock(target, b, map[string]block{})
+				parts, err := encodeMessagesBlock(b, replay)
 				if err != nil {
 					return nil, err
 				}

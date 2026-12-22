@@ -81,6 +81,8 @@ type RequestOptions struct {
 	Model string
 	// Stream overrides the upstream body flag when the target has one.
 	Stream *bool
+	// ResponsesReplay restores Responses reasoning from Messages history.
+	ResponsesReplay *MessagesResponsesReplay
 }
 
 func requireList(value any, field string) ([]any, error) {

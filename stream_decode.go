@@ -19,6 +19,7 @@ type streamBlock struct {
 
 type streamConversion struct {
 	source, target                                Protocol
+	responsesReplay                               *MessagesResponsesReplay
 	r                                             response
 	blocks                                        []*streamBlock
 	keys                                          map[string]*streamBlock
