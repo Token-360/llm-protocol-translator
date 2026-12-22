@@ -124,6 +124,10 @@ When clients replay Gemini tool calls, keep the emitted tool identifiers and ass
 
 For a **Responses client with a Gemini upstream**, Gemini signatures attached to text or thoughts are carried in Responses `reasoning.encrypted_content`. The value is opaque and specific to this bridge. Use the complete `output` in the next request's `input`, keeping the item order and the original tool call IDs. With SSE, use the finalized items from `response.output_item.done` or `response.completed`. The bridge accepts `store: false` and `include: ["reasoning.encrypted_content"]` for this stateless flow. Route the continuation to the same issuing upstream.
 
+For a **Messages client with a Responses upstream**, configure `NewMessagesResponsesReplay(key, scope)` and pass the resulting codec as `ResponsesReplay` in both `RequestOptions` and `ResponseOptions`. For SSE, pass the response options to `NewStreamTranslatorWithOptions`. The codec encrypts upstream reasoning items into Messages `redacted_thinking` blocks. Preserve these blocks alongside `tool_use` and `tool_result` in the next request. The codec restores the original reasoning items in order.
+
+Use a secret key and a stable scope that identifies the caller and the upstream continuation boundary. Use the same key and scope on every process that handles those turns. For upstreams that require an explicit `include` to return replayable reasoning, set it when building the upstream request. The normal strict behavior applies to native Claude thinking history and to other protocol pairs.
+
 Stateful Responses continuation, hosted tools, unsupported media or reasoning formats, and instructions that the target cannot represent can still produce compatibility errors.
 
 ## Tests

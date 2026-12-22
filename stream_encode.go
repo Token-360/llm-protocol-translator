@@ -302,7 +302,7 @@ func (s *streamConversion) emitWhole(out *outgoingEvents, b *streamBlock) error 
 		}
 		s.geminiChunk(out, parts, "", nil)
 	case Messages:
-		parts, err := encodeNativeBlock(s.target, b.value(), map[string]block{})
+		parts, err := encodeMessagesBlock(b.value(), s.responsesReplay)
 		if err != nil {
 			return err
 		}
@@ -314,6 +314,8 @@ func (s *streamConversion) emitWhole(out *outgoingEvents, b *streamBlock) error 
 			case "text":
 				s.messagesEvent(out, "content_block_start", map[string]any{"index": i, "content_block": map[string]any{"type": "text", "text": ""}})
 				s.messagesEvent(out, "content_block_delta", map[string]any{"index": i, "delta": map[string]any{"type": "text_delta", "text": part["text"]}})
+			case "redacted_thinking":
+				s.messagesEvent(out, "content_block_start", map[string]any{"index": i, "content_block": part})
 			case "thinking":
 				s.messagesEvent(out, "content_block_start", map[string]any{"index": i, "content_block": map[string]any{"type": "thinking", "thinking": ""}})
 				if text := str(part["thinking"]); text != "" {
@@ -369,7 +371,7 @@ func (s *streamConversion) emitEnd(out *outgoingEvents) error {
 		s.messagesEvent(out, "message_delta", map[string]any{"delta": map[string]any{"stop_reason": targetStop(s.target, s.r.stop), "stop_sequence": nonempty(s.r.stopSequence)}, "usage": usage})
 		s.messagesEvent(out, "message_stop", map[string]any{})
 	case Responses:
-		final, err := encodeResponse(s.target, s.r)
+		final, err := encodeResponse(s.target, s.r, s.responsesReplay)
 		if err != nil {
 			return err
 		}

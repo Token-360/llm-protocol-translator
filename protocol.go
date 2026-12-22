@@ -64,6 +64,11 @@ func TranslateRequestWithOptions(client, upstream Protocol, raw json.RawMessage,
 	if err != nil {
 		return nil, err
 	}
+	if client == Messages && upstream == Responses {
+		if err := options.ResponsesReplay.restore(&c); err != nil {
+			return nil, err
+		}
+	}
 	if err := c.decodeGenerationControls(client, request); err != nil {
 		return nil, err
 	}
@@ -111,15 +116,21 @@ type StreamTranslator struct {
 // NewStreamTranslator configures the public model name and an ID unique to
 // this response.
 func NewStreamTranslator(client, upstream Protocol, model, responseID string) (*StreamTranslator, error) {
+	return NewStreamTranslatorWithOptions(client, upstream, ResponseOptions{Model: model, ID: responseID})
+}
+
+// NewStreamTranslatorWithOptions configures the public identifiers and
+// optional Messages replay handling for this stream.
+func NewStreamTranslatorWithOptions(client, upstream Protocol, opts ResponseOptions) (*StreamTranslator, error) {
 	if !Supports(client, upstream) {
 		return nil, unsupported(client, upstream)
 	}
-	if model == "" || responseID == "" {
+	if opts.Model == "" || opts.ID == "" {
 		return nil, errors.New("model and response ID are required")
 	}
 	return &StreamTranslator{conversion: &streamConversion{
-		source: upstream, target: client,
-		r:    response{model: model, id: responseID, created: time.Now().Unix()},
+		source: upstream, target: client, responsesReplay: opts.ResponsesReplay,
+		r:    response{model: opts.Model, id: opts.ID, created: time.Now().Unix()},
 		keys: map[string]*streamBlock{}, usage: map[string]any{},
 	}}, nil
 }
@@ -180,7 +191,7 @@ func (s *StreamTranslator) ResponseJSON() (json.RawMessage, error) {
 	if s == nil || !s.ready {
 		return nil, errors.New("response stream has not completed successfully")
 	}
-	out, err := encodeResponse(s.conversion.target, s.conversion.r)
+	out, err := encodeResponse(s.conversion.target, s.conversion.r, s.conversion.responsesReplay)
 	if err != nil {
 		return nil, err
 	}
