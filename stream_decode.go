@@ -363,16 +363,9 @@ func (s *streamConversion) readResponses(chunk map[string]any) error {
 			return fmt.Errorf("unsupported Responses streaming item %q", str(item["type"]))
 		}
 	case "response.reasoning_summary_part.added", "response.reasoning_summary_part.done",
-		"response.reasoning_summary_text.delta", "response.reasoning_summary_text.done":
-		// The complete reasoning item is authoritative for its opaque content
-		// and ordered summary parts.
-		b, err := s.responsesPart(chunk, "thought", true)
-		if err != nil {
-			return err
-		}
-		if b.closed {
-			return errors.New("Responses reasoning event arrived after closure")
-		}
+		"response.reasoning_summary_text.delta", "response.reasoning_summary_text.done",
+		"response.reasoning_text.delta", "response.reasoning_text.done":
+		return s.observeResponsesReasoning(chunk)
 	case "response.content_part.added":
 		return s.setResponsesContent(chunk, false)
 	case "response.content_part.done":
@@ -430,10 +423,25 @@ func (s *streamConversion) readResponses(chunk map[string]any) error {
 	return nil
 }
 
+// The completed reasoning item is authoritative. Its partial text is not a
+// separate output block and must not be emitted as assistant text.
+func (s *streamConversion) observeResponsesReasoning(chunk map[string]any) error {
+	b, err := s.responsesPart(chunk, "thought", true)
+	if err != nil {
+		return err
+	}
+	if b.closed {
+		return errors.New("Responses reasoning event arrived after closure")
+	}
+	return nil
+}
+
 func (s *streamConversion) setResponsesContent(chunk map[string]any, closed bool) error {
 	p := object(chunk["part"])
 	kind, key := "text", "text"
 	switch str(p["type"]) {
+	case "reasoning_text":
+		return s.observeResponsesReasoning(chunk)
 	case "output_text":
 	case "refusal":
 		kind, key = "refusal", "refusal"
