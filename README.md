@@ -126,6 +126,8 @@ For a **Responses client with a Gemini upstream**, Gemini signatures attached to
 
 For a **Messages client with a Responses upstream**, configure `NewMessagesResponsesReplay(key, scope)` and pass the resulting codec as `ResponsesReplay` in both `RequestOptions` and `ResponseOptions`. For SSE, pass the response options to `NewStreamTranslatorWithOptions`. The codec encrypts upstream reasoning items into Messages `redacted_thinking` blocks. Preserve these blocks alongside `tool_use` and `tool_result` in the next request. The codec restores the original reasoning items in order.
 
+Set `ResponseOptions.StreamMessagesTextBeforeReasoning` to let SSE text advance when an earlier Responses reasoning item is still open. The stream appends any deferred `redacted_thinking` blocks before its terminal event. Clients must accept that the blocks can follow text or a tool call and replay all assistant blocks unchanged. The codec authenticates each deferred block's original position and restores that order upstream. Deploy this version on all processes that can handle the next turn before enabling the option. Earlier versions cannot restore the positioned blocks.
+
 Use a secret key and a stable scope that identifies the caller and the upstream continuation boundary. Use the same key and scope on every process that handles those turns. For upstreams that require an explicit `include` to return replayable reasoning, set it when building the upstream request. The normal strict behavior applies to native Claude thinking history and to other protocol pairs.
 
 Stateful Responses continuation, hosted tools, unsupported media or reasoning formats, and instructions that the target cannot represent can still produce compatibility errors.

@@ -128,10 +128,14 @@ func NewStreamTranslatorWithOptions(client, upstream Protocol, opts ResponseOpti
 	if opts.Model == "" || opts.ID == "" {
 		return nil, errors.New("model and response ID are required")
 	}
+	if opts.StreamMessagesTextBeforeReasoning && (client != Messages || upstream != Responses || opts.ResponsesReplay == nil) {
+		return nil, errors.New("streaming Messages text before reasoning requires a Responses replay codec")
+	}
 	return &StreamTranslator{conversion: &streamConversion{
 		source: upstream, target: client, responsesReplay: opts.ResponsesReplay,
-		r:    response{model: opts.Model, id: opts.ID, created: time.Now().Unix()},
-		keys: map[string]*streamBlock{}, usage: map[string]any{},
+		deferResponsesReasoning: opts.StreamMessagesTextBeforeReasoning,
+		r:                       response{model: opts.Model, id: opts.ID, created: time.Now().Unix()},
+		keys:                    map[string]*streamBlock{}, usage: map[string]any{},
 	}}, nil
 }
 
