@@ -15,6 +15,7 @@ type streamBlock struct {
 	sent             int
 	opened           bool
 	wireIndex        int
+	position         int
 }
 
 type streamConversion struct {
@@ -30,6 +31,9 @@ type streamConversion struct {
 	chatContentBytes                              int
 	reasoningDetailIndex                          int
 	started                                       bool
+	deferResponsesReasoning                       bool
+	latestResponsesText                           int
+	deferredResponsesReasoning                    []int
 	cursor, wireIndex, toolIndex, sequence, bytes int
 }
 
@@ -40,14 +44,14 @@ func (s *streamConversion) namedPart(key, kind string) (*streamBlock, error) {
 		}
 		return b, nil
 	}
-	b := &streamBlock{block: block{kind: kind}}
+	b := &streamBlock{block: block{kind: kind}, position: len(s.blocks)}
 	s.blocks = append(s.blocks, b)
 	s.keys[key] = b
 	return b, nil
 }
 
 func (s *streamConversion) addPart(kind string) *streamBlock {
-	b := &streamBlock{block: block{kind: kind}}
+	b := &streamBlock{block: block{kind: kind}, position: len(s.blocks)}
 	s.blocks = append(s.blocks, b)
 	return b
 }
@@ -383,7 +387,11 @@ func (s *streamConversion) readResponses(chunk map[string]any) error {
 			if b.closed {
 				return errors.New("Responses text delta arrived after closure")
 			}
-			b.appendText(str(chunk["delta"]))
+			delta := str(chunk["delta"])
+			b.appendText(delta)
+			if kind == "text" && delta != "" && b.position > s.latestResponsesText {
+				s.latestResponsesText = b.position
+			}
 		} else {
 			text := str(chunk[kind])
 			if err := setStreamText(b, text); err != nil {

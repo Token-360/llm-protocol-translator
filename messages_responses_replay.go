@@ -54,16 +54,22 @@ func (r *MessagesResponsesReplay) ReadReplayContext(data string) (string, error)
 	if !ok {
 		return "", errors.New("invalid Messages Responses reasoning replay")
 	}
-	_, context, err := r.open(encoded)
-	return context, err
+	payload, err := r.open(encoded)
+	return payload.context, err
 }
 
 func (r *MessagesResponsesReplay) seal(item map[string]any) (string, error) {
+	return r.sealAt(item, nil)
+}
+
+func (r *MessagesResponsesReplay) sealAt(item map[string]any, position *int) (string, error) {
 	if r == nil || r.aead == nil {
 		return "", errors.New("Messages Responses reasoning replay is not configured")
 	}
 	payload := item
-	if r.context != "" {
+	if position != nil {
+		payload = map[string]any{"context": r.context, "positioned_item": item, "position": *position}
+	} else if r.context != "" {
 		payload = map[string]any{"context": r.context, "item": item}
 	}
 	raw, err := json.Marshal(payload)
@@ -77,43 +83,58 @@ func (r *MessagesResponsesReplay) seal(item map[string]any) (string, error) {
 	return messagesResponsesReplayPrefix + base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
-func (r *MessagesResponsesReplay) open(encoded string) (map[string]any, string, error) {
+type replayItem struct {
+	item     map[string]any
+	context  string
+	position *int
+}
+
+func (r *MessagesResponsesReplay) open(encoded string) (replayItem, error) {
 	if r == nil || r.aead == nil {
-		return nil, "", errors.New("Messages Responses reasoning replay is not configured")
+		return replayItem{}, errors.New("Messages Responses reasoning replay is not configured")
 	}
 	if len(encoded) > base64.RawURLEncoding.EncodedLen(streamByteLimit+r.aead.Overhead()) {
-		return nil, "", errors.New("Responses reasoning item exceeds the translation limit")
+		return replayItem{}, errors.New("Responses reasoning item exceeds the translation limit")
 	}
 	sealed, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil {
-		return nil, "", errors.New("invalid Messages Responses reasoning replay")
+		return replayItem{}, errors.New("invalid Messages Responses reasoning replay")
 	}
 	raw, err := r.aead.Open(sealed[:0], nil, sealed, r.scope)
 	if err != nil {
-		return nil, "", errors.New("invalid Messages Responses reasoning replay")
+		return replayItem{}, errors.New("invalid Messages Responses reasoning replay")
 	}
 	payload, err := decodeObject(raw)
 	if err != nil {
-		return nil, "", errors.New("invalid Messages Responses reasoning item")
+		return replayItem{}, errors.New("invalid Messages Responses reasoning item")
 	}
-	item := payload
-	var context string
-	if nested := object(payload["item"]); payload["type"] == nil && nested != nil {
-		item = nested
-		context = str(payload["context"])
+	replay := replayItem{item: payload}
+	if payload["type"] == nil {
+		replay.context = str(payload["context"])
+		replay.item = object(payload["item"])
+		if positioned := object(payload["positioned_item"]); positioned != nil {
+			index, ok := tokenCount(payload["position"])
+			if !ok || index > 1<<20 {
+				return replayItem{}, errors.New("invalid Responses reasoning position")
+			}
+			position := int(index)
+			replay.item, replay.position = positioned, &position
+		}
 	}
-	if item["type"] != "reasoning" {
-		return nil, "", errors.New("invalid Messages Responses reasoning item")
+	if replay.item["type"] != "reasoning" {
+		return replayItem{}, errors.New("invalid Messages Responses reasoning item")
 	}
-	if r.context != "" && r.context != context {
-		return nil, "", errors.New("Messages Responses reasoning replay context does not match")
+	if r.context != "" && r.context != replay.context {
+		return replayItem{}, errors.New("Messages Responses reasoning replay context does not match")
 	}
-	return item, context, nil
+	return replay, nil
 }
 
 func (r *MessagesResponsesReplay) restore(c *conversation) error {
 	for i := range c.turns {
-		for j, b := range c.turns[i].blocks {
+		t := &c.turns[i]
+		var destinations map[int]int
+		for j, b := range t.blocks {
 			if b.reasoningProtocol != Messages || b.reasoningItem["type"] != "redacted_thinking" {
 				continue
 			}
@@ -121,12 +142,49 @@ func (r *MessagesResponsesReplay) restore(c *conversation) error {
 			if !ok {
 				continue
 			}
-			item, _, err := r.open(encoded)
+			replay, err := r.open(encoded)
 			if err != nil {
 				return err
 			}
-			c.turns[i].blocks[j] = responsesReasoningBlock(item)
+			t.blocks[j] = responsesReasoningBlock(replay.item)
+			if replay.position == nil {
+				continue
+			}
+			if t.role != "assistant" {
+				return errors.New("positioned Responses reasoning requires an assistant turn")
+			}
+			if *replay.position >= len(t.blocks) {
+				return errors.New("Responses reasoning position is outside the Messages turn")
+			}
+			if destinations == nil {
+				destinations = make(map[int]int)
+			}
+			if _, duplicate := destinations[*replay.position]; duplicate {
+				return errors.New("duplicate Responses reasoning position in Messages turn")
+			}
+			destinations[*replay.position] = j
 		}
+		if len(destinations) == 0 {
+			continue
+		}
+		moved := make([]bool, len(t.blocks))
+		ordered := make([]block, len(t.blocks))
+		for dest, original := range destinations {
+			ordered[dest] = t.blocks[original]
+			moved[original] = true
+		}
+		next := 0
+		for j := range ordered {
+			if _, fixed := destinations[j]; fixed {
+				continue
+			}
+			for moved[next] {
+				next++
+			}
+			ordered[j] = t.blocks[next]
+			next++
+		}
+		t.blocks = ordered
 	}
 	return nil
 }

@@ -33,6 +33,11 @@ func (s *streamConversion) emit(final bool) ([]Event, error) {
 		b := s.blocks[s.cursor]
 		waitForStatus := s.target == Responses && !final && s.cursor == len(s.blocks)-1
 		if b.kind == "tool" || b.kind == "thought" || b.kind == "image" || b.signature != "" {
+			if s.deferResponsesReasoning && b.kind == "thought" && !b.closed && !final && s.latestResponsesText > s.cursor {
+				s.deferredResponsesReasoning = append(s.deferredResponsesReasoning, s.cursor)
+				s.cursor++
+				continue
+			}
 			if (!b.closed && !final) || waitForStatus {
 				break
 			}
@@ -63,6 +68,19 @@ func (s *streamConversion) emit(final bool) ([]Event, error) {
 		s.cursor++
 	}
 	if final {
+		for _, pos := range s.deferredResponsesReasoning {
+			b := s.blocks[pos]
+			data, err := s.responsesReplay.sealAt(b.reasoningItem, &pos)
+			if err != nil {
+				return nil, err
+			}
+			index := s.wireIndex
+			s.wireIndex++
+			s.messagesEvent(out, "content_block_start", map[string]any{
+				"index": index, "content_block": map[string]any{"type": "redacted_thinking", "data": data},
+			})
+			s.messagesEvent(out, "content_block_stop", map[string]any{"index": index})
+		}
 		s.r.blocks = make([]block, 0, len(s.blocks))
 		for _, b := range s.blocks {
 			s.r.blocks = append(s.r.blocks, b.value())

@@ -26,6 +26,10 @@ type ResponseOptions struct {
 	ID    string
 	// ResponsesReplay carries Responses reasoning in Messages responses.
 	ResponsesReplay *MessagesResponsesReplay
+	// StreamMessagesTextBeforeReasoning sends available text before unfinished
+	// Responses reasoning. Deferred reasoning is restored to its original
+	// position when an authenticated Messages history is replayed.
+	StreamMessagesTextBeforeReasoning bool
 }
 
 // TranslateResponse projects a complete upstream JSON response to the client
